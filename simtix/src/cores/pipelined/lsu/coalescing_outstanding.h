@@ -154,6 +154,9 @@ class CoalescingOutstandingLsu : public Lsu {
     }
   }
 
+  size_t instruction_capacity() const override {
+    return inflight_slots_.size();
+  }
   lv::stats::Group *stats() const override { return &stats_; }
   StackRemapTable *stack_remap_table() const { return stack_remap_table_; }
   void set_stack_remap_table(StackRemapTable *table) {

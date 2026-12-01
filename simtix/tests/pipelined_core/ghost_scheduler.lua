@@ -26,6 +26,7 @@ local param = {
 local pipe_param = {
   num_subcores = NUM_SUBCORES,
   decode_width = DECODE_WIDTH,
+  max_inflight_mem = 1,
 }
 
 local ghost_param = {
@@ -143,6 +144,23 @@ for _, word in ipairs({
   local younger = issue_tag(22)
   tester:finish(younger)
 end
+
+-- A memory access held back by max_inflight_mem must not block a younger
+-- independent instruction; without the limit the load would be nominated first.
+local MEM_HOLDER = 0x00002023 -- sw x0, 0(x0)
+local LIMITED_LOAD = 0x00002403 -- lw x8, 0(x0)
+local ALU_READY = make_lui(9, 1)
+
+tester:scoreboard_issue(WID, MEM_HOLDER)
+tester:enqueue(WID, LIMITED_LOAD, 30)
+tester:enqueue(WID, ALU_READY, 31)
+
+local alu = issue_tag(31)
+tester:finish(alu)
+
+tester:scoreboard_finish(WID, MEM_HOLDER)
+local load = issue_tag(30)
+tester:finish(load)
 
 assert(tester.outstanding_packets == 0)
 

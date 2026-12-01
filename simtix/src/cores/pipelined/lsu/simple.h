@@ -35,6 +35,8 @@ class SimpleLsu : public Lsu {
 
   ~SimpleLsu() override { ClearAtomicExtensions(trans_); }
 
+  size_t instruction_capacity() const override { return 1; }
+
  protected:
   void SetupTrans(tlm::tlm_command command, uint32_t len);
   void SetupAtomicTrans(uint32_t len, AtomicExtension::Op op);

@@ -8,6 +8,8 @@
 
 #include <liblv/schema.h>
 
+#include <optional>
+
 #include "cores/pipelined/ghost_param.h"
 
 namespace simtix::pipelined {
@@ -41,6 +43,8 @@ struct Param {
   uint64_t fpu_latency = 15;
   uint64_t fpu_ticks_per_output = 1;
 
+  std::optional<uint32_t> max_inflight_mem;
+
   // clang-format off
   LV_SCHEMA(PipelinedCore, Param,
       LV_FIELD(fetch_width, "Number of fetch requests per cycle"),
@@ -65,7 +69,11 @@ struct Param {
                "Minimum cycle gap between MDU delay queue input/output"),
       LV_FIELD(fpu_latency, "FPU delay queue latency in cycles"),
       LV_FIELD(fpu_ticks_per_output,
-               "Minimum cycle gap between FPU delay queue input/output"))
+               "Minimum cycle gap between FPU delay queue input/output"),
+      LV_FIELD(max_inflight_mem,
+               "Maximum memory instructions per backend between issue and "
+               "commit. Defaults to the LSU instruction capacity plus its "
+               "request FIFO depth. Set to 0 to disable."))
   // clang-format on
 };
 

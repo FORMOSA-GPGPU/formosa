@@ -33,6 +33,8 @@ class Lsu : public sc_module {
 
   explicit Lsu(const sc_module_name &name);
   virtual ~Lsu() = default;
+  // Maximum resident warp instructions, independent of lane transactions.
+  virtual size_t instruction_capacity() const = 0;
   virtual lv::stats::Group *stats() const { return nullptr; }
 
   // Lua bindings

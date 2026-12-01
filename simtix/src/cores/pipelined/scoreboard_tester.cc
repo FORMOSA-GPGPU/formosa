@@ -15,7 +15,8 @@ class ScoreboardTester {
     scoreboards_.reserve(pipe_param.num_subcores);
     uint32_t num_warps_per_subcore = param.num_warps / pipe_param.num_subcores;
     for (uint32_t i = 0; i < num_subcores_; ++i) {
-      scoreboards_.emplace_back(num_warps_per_subcore, pipe_param.num_subcores);
+      scoreboards_.emplace_back(num_warps_per_subcore, pipe_param.num_subcores,
+                                pipe_param.max_inflight_mem.value_or(0));
     }
   }
 

@@ -293,6 +293,30 @@ do
   end
 end
 
+-- max_inflight_mem caps memory accesses per scoreboard across warps; other
+-- instructions keep issuing.
+do
+  -- Own fixture: two warps on one subcore, whatever topology the CLI chose.
+  local limited = simtix.ScoreboardTester({ num_warps = 2, num_lanes = 4 }, {
+    num_subcores = 1,
+    max_inflight_mem = 2,
+  })
+  local w0, w1 = 0, 1 -- different warps on the same scoreboard
+  local load1 = simtix.decode(make_lw(1, 31, 0))
+  local store1 = simtix.decode(make_sw(30, 29, 0))
+  local load2 = simtix.decode(make_lw(2, 31, 0))
+  local alu = simtix.decode(make_r_type(3, 4, 5))
+
+  limited:issue(w0, load1)
+  limited:issue(w1, store1)
+  assert(not limited:can_issue(w0, load2), "Memory access must wait at the limit")
+  assert(not limited:can_issue(w1, load2), "The limit must be shared across warps")
+  assert(limited:can_issue(w0, alu), "Non-memory instructions must ignore the limit")
+  limited:commit(w1, store1)
+  assert(limited:can_issue(w0, load2), "Commit must release a memory slot")
+  limited:commit(w0, load1)
+end
+
 lv.println("\nCoverage report:")
 lv.println(string.format("  Type 0 (Different warp):      %d", counts[0]))
 lv.println(string.format("  Type 1 (Same warp, no dep):   %d", counts[1]))

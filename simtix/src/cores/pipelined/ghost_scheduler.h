@@ -125,6 +125,7 @@ class GhostScheduler : public sc_module {
     kIsbDependency,
     kScoreboardControl,
     kScoreboardData,
+    kScoreboardMemory,
     kIssueOrder,
     kReady,
   };

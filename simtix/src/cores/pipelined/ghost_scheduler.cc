@@ -188,6 +188,9 @@ void GhostScheduler::RecordWarpStats(uint32_t local_wid) {
         has_scoreboard_blocker = true;
         has_scoreboard_data_blocker = true;
         break;
+      case IsbIssueStatus::kScoreboardMemory:
+        has_scoreboard_blocker = true;
+        break;
       case IsbIssueStatus::kReady:
         has_ready = true;
         break;
@@ -530,6 +533,8 @@ GhostScheduler::IsbIssueStatus GhostScheduler::EvaluateIsbIssueStatus(
         return IsbIssueStatus::kScoreboardControl;
       case IssueStallReason::kDataHazard:
         return IsbIssueStatus::kScoreboardData;
+      case IssueStallReason::kMemoryLimit:
+        return IsbIssueStatus::kScoreboardMemory;
       case IssueStallReason::kNone:
         assert(false && "Scoreboard rejected issue without a stall reason");
         return IsbIssueStatus::kScoreboardData;

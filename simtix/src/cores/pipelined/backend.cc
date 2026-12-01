@@ -417,6 +417,7 @@ void Backend::UpdateReadyWarps() {
 
   bool has_control_hazards = false;
   bool has_data_hazards = false;
+  bool has_memory_limit = false;
 
   for (uint32_t local_wid = 0; local_wid < num_local_warps_; ++local_wid) {
     uint32_t wid = get_wid(local_wid);
@@ -446,6 +447,7 @@ void Backend::UpdateReadyWarps() {
         has_scoreboard_blocked_warp = true;
         has_control_hazards |= reason == IssueStallReason::kControlHazard;
         has_data_hazards |= reason == IssueStallReason::kDataHazard;
+        has_memory_limit |= reason == IssueStallReason::kMemoryLimit;
       }
     }
   }
@@ -469,6 +471,7 @@ void Backend::UpdateReadyWarps() {
     stats->scoreboard_stall_cycles++;
     stats->scoreboard_stall_with_control_hazard_cycles += has_control_hazards;
     stats->scoreboard_stall_with_data_hazard_cycles += has_data_hazards;
+    stats->scoreboard_stall_with_memory_limit_cycles += has_memory_limit;
   }
 }
 

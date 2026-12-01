@@ -18,14 +18,17 @@ enum class IssueStallReason {
   kNone,
   kControlHazard,
   kDataHazard,
+  kMemoryLimit,
 };
 
 class Scoreboard {
  public:
   using ChangeCallback = std::function<void(uint32_t wid)>;
 
-  Scoreboard(uint32_t num_warps_per_subcores, uint32_t num_subcores)
+  Scoreboard(uint32_t num_warps_per_subcores, uint32_t num_subcores,
+             size_t max_inflight_mem = 0)
       : num_subcores_(num_subcores),
+        max_inflight_mem_(max_inflight_mem),
         control_busy_(num_warps_per_subcores, false),
         rd_busy_(num_warps_per_subcores * 32, false) {}
 
@@ -46,6 +49,12 @@ class Scoreboard {
       return false;
     }
 
+    if (max_inflight_mem_ != 0 && packet->instr.is_memory_access() &&
+        inflight_mem_ >= max_inflight_mem_) {
+      if (stall_reason) *stall_reason = IssueStallReason::kMemoryLimit;
+      return false;
+    }
+
     if (stall_reason) *stall_reason = IssueStallReason::kNone;
     return true;
   }
@@ -63,6 +72,8 @@ class Scoreboard {
   void set_on_change(ChangeCallback on_change) {
     on_change_ = std::move(on_change);
   }
+
+  void set_max_inflight_mem(size_t limit) { max_inflight_mem_ = limit; }
 
  private:
   inline uint32_t get_local_wid(uint32_t wid) const {
@@ -85,9 +96,15 @@ class Scoreboard {
     if (packet->instr.is_cti() || packet->instr.affects_scheduling()) {
       control_busy_[local_wid] = flag;
     }
+
+    if (packet->instr.is_memory_access()) {
+      flag ? ++inflight_mem_ : --inflight_mem_;
+    }
   }
 
   const uint32_t num_subcores_;
+  size_t max_inflight_mem_;
+  size_t inflight_mem_ = 0;
 
   std::vector<bool> control_busy_;
   std::vector<bool> rd_busy_;

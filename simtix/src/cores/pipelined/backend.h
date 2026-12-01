@@ -91,6 +91,7 @@ class Backend : public sc_module {
         thread_stack_pool_(p.thread_stack_pool),
         ready_warps_(false, p.num_warps),
         issue_suppressed_warps_(false, p.num_warps),
+        max_inflight_mem_override_(pp.max_inflight_mem),
         scoreboard_(num_local_warps_, pp.num_subcores),
         inflight_counter_(num_local_warps_),
         lane_state_(num_local_warps_, p.num_lanes),
@@ -145,6 +146,10 @@ class Backend : public sc_module {
     lsu_->clock.bind(clock);
     lsu_->lsu_req.bind(lsu_req_q_);
     lsu_->lsu_resp.bind(lsu_resp_q_);
+    // tlm_fifo::size() is negative for an unbounded FIFO.
+    assert(lsu_req_q_.size() > 0);
+    scoreboard_.set_max_inflight_mem(max_inflight_mem_override_.value_or(
+        lsu_->instruction_capacity() + lsu_req_q_.size()));
     if (lsu_->stats()) {
       stats_.add_sub_group(lsu_->stats());
     }
@@ -258,6 +263,7 @@ class Backend : public sc_module {
   std::vector<tlm::tlm_fifo<Packet *> *> fus_{&alu_resp_q_, &mdu_resp_q_,
                                               &fpu_resp_q_, &lsu_resp_q_};
 
+  const std::optional<size_t> max_inflight_mem_override_;
   Scoreboard scoreboard_;
   std::shared_ptr<WarpSched> sched_;
   std::shared_ptr<ArbitratorIntf> arbitrator_;
