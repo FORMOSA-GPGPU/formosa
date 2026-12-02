@@ -104,18 +104,18 @@ using namespace std::literals::string_view_literals;  // NOLINT
 void Initiator::add_payload(const sol::table &payload) {
   if (sol::optional<bool> poll = payload["poll"]) {
     /* Will not add a payload to the queue */
-    poll_addr_ = payload.get_or("addr"sv, 0);
+    poll_addr_ = payload.get_or<uint64_t>("addr"sv, 0);
     poll_flag_ = true;
-    poll_value_ = payload.get_or("value"sv, 0);
+    poll_value_ = payload.get_or<uint64_t>("value"sv, 0);
   } else if (sol::optional<LuaBytes> data = payload["data"]) {
     // The payload is to write
-    uint64_t addr = payload.get_or("addr"sv, 0);
-    uint64_t ip = payload.get_or("ip"sv, 0);
+    uint64_t addr = payload.get_or<uint64_t>("addr"sv, 0);
+    uint64_t ip = payload.get_or<uint64_t>("ip"sv, 0);
     AddPayloadImpl(tlm::TLM_WRITE_COMMAND, addr, data->value(), ip);
   } else if (sol::optional<size_t> size = payload["size"]) {
     // The payload is to read
-    uint64_t addr = payload.get_or("addr"sv, 0);
-    uint64_t ip = payload.get_or("ip"sv, 0);
+    uint64_t addr = payload.get_or<uint64_t>("addr"sv, 0);
+    uint64_t ip = payload.get_or<uint64_t>("ip"sv, 0);
     std::vector<uint8_t> data(*size);
     AddPayloadImpl(tlm::TLM_READ_COMMAND, addr, data, ip);
   } else {

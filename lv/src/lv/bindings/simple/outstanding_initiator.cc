@@ -40,12 +40,12 @@ using namespace std::literals::string_view_literals;  // NOLINT
 
 void OutstandingInitiator::add_payload(const sol::table &payload) {
   if (sol::optional<LuaBytes> data = payload["data"]) {
-    const uint64_t addr = payload.get_or("addr"sv, 0);
-    const uint64_t ip = payload.get_or("ip"sv, 0);
+    const uint64_t addr = payload.get_or<uint64_t>("addr"sv, 0);
+    const uint64_t ip = payload.get_or<uint64_t>("ip"sv, 0);
     AddPayloadImpl(tlm::TLM_WRITE_COMMAND, addr, data->value(), ip);
   } else if (sol::optional<size_t> size = payload["size"]) {
-    const uint64_t addr = payload.get_or("addr"sv, 0);
-    const uint64_t ip = payload.get_or("ip"sv, 0);
+    const uint64_t addr = payload.get_or<uint64_t>("addr"sv, 0);
+    const uint64_t ip = payload.get_or<uint64_t>("ip"sv, 0);
     AddPayloadImpl(tlm::TLM_READ_COMMAND, addr, std::vector<uint8_t>(*size),
                    ip);
   } else {
