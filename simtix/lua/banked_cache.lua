@@ -104,6 +104,7 @@ end
 ---@field port sc.Socket
 ---@field mmio_port sc.Socket
 ---@field target sc.Socket
+---@field write_ack_target userdata Write-ack channel every bank puts to.
 ---@field clock sc.clock
 ---@field stats stats.Group Aggregate cache counters and bankN details.
 ---@overload fun(name: string, param: simtix.banked_cache.param): simtix.BankedCache
@@ -192,6 +193,12 @@ function BankedCache:get_mmio_port() return self._controller.mmio_port end
 
 function BankedCache:set_target(target) self._mux.to = target end
 
+function BankedCache:set_write_ack_target(target)
+  for _, bank in ipairs(self._banks) do
+    bank.write_ack_target = target
+  end
+end
+
 function BankedCache:set_clock(clock)
   self._clock = clock
   self._controller.clock = clock
@@ -215,6 +222,8 @@ end
 function BankedCache:__newindex(key, value)
   if key == "target" then
     self:set_target(value)
+  elseif key == "write_ack_target" then
+    self:set_write_ack_target(value)
   elseif key == "clock" then
     self:set_clock(value)
   else

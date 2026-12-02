@@ -514,6 +514,13 @@ void Cache::AcceptMemResponse() {
                      "write_buffer_mem_resp_queue", peek_packet);
       return;
     }
+    if (peek_packet->write_ack_tag.has_value() &&
+        !write_ack_port_->nb_can_put()) {
+      MarkBlockReason("write_ack_full", true);
+      LogPacketEvent(cache_log::Category::kMem, "blocked", "write_ack_full",
+                     "write_ack_port", peek_packet);
+      return;
+    }
   }
 
   tlm::tlm_generic_payload *trans = nullptr;
@@ -543,6 +550,10 @@ void Cache::AcceptMemResponse() {
       packet->type = PacketType::kMemWriteResp;
       response_queue = &write_buffer_mem_resp_queue_;
       response_destination = "write_buffer_mem_resp_queue";
+      if (packet->write_ack_tag.has_value()) {
+        success = write_ack_port_->nb_put(*packet->write_ack_tag);
+        assert(success);
+      }
     }
     LogPacketEvent(cache_log::Category::kMem, "response_route", "accepted",
                    response_destination, packet);
@@ -967,6 +978,14 @@ Packet *Cache::AllocateWriteBufferPacketFrom(const Packet *source_packet) {
   write_buffer_packet->GetCacheOwnedPayload()->InitLineWriteFrom(
       *source_packet->GetTlmGp(), config_.block_size_bytes);
   write_buffer_packet->type = PacketType::kMemWriteReq;
+
+  // The core is answered now, so report the write once memory acks it.
+  auto *write_ack =
+      source_packet->GetTlmGp()->get_extension<WriteAckExtension>();
+  if (write_ack != nullptr && write_ack_port_.size() != 0) {
+    write_ack->ack_pending = true;
+    write_buffer_packet->write_ack_tag = write_ack->tag;
+  }
   return write_buffer_packet;
 }
 
@@ -1641,6 +1660,9 @@ LV_BINDING(simtix, Cache)
               lv::doc("Decoded cache-command request/completion interface"))
     .property("target", &Cache::target, &Cache::set_target,
               lv::doc("Memory-side target"))
+    .property("write_ack_target", &Cache::set_write_ack_target,
+              lv::doc("Channel that receives write-ack tags once memory acks "
+                      "the writes this cache answered early"))
     .property("stats", &Cache::stats, lv::doc("Statistics group"))
     .property("clock", &Cache::set_clock, lv::doc("SystemC clock"));
 

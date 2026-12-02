@@ -30,6 +30,7 @@
 #include "cache/tag_array.h"
 #include "cache/victim_buffer.h"
 #include "cache/write_buffer.h"
+#include "tlm_extensions/write_ack.h"
 
 namespace simtix::cache {
 
@@ -60,6 +61,10 @@ class Cache : public sc_module, public PacketLifecycleIntf {
   lv::TlmSource::Target *target() const { return source_.target(); }
 
   void set_target(lv::TlmSource::Target *target) { source_.set_target(target); }
+
+  void set_write_ack_target(WriteAckIf *target) {
+    write_ack_port_.bind(*target);
+  }
 
   lv::stats::Group stats() const { return stats_; }
 
@@ -306,6 +311,8 @@ class Cache : public sc_module, public PacketLifecycleIntf {
   // Ports
   lv::TlmSink sink_;      // core side port
   lv::TlmSource source_;  // memory side port
+  // Optional: unbound, this cache never reports write acks.
+  sc_port<WriteAckIf, 1, SC_ZERO_OR_MORE_BOUND> SC_NAMED(write_ack_port_);
   mutable Stats stats_;
 
   // Cache packet

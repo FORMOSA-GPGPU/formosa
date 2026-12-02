@@ -28,6 +28,11 @@ void SimpleLsu::SetupTrans(tlm::tlm_command command, uint32_t len) {
       lane_trans.set_response_status(tlm::TLM_INCOMPLETE_RESPONSE);
       lane_trans.set_extension(exts_[i].get());
       exts_[i]->ip = packet_->wpc;
+      if (command == tlm::TLM_WRITE_COMMAND) {
+        RequestWriteAck(lane_trans, *write_ack_exts_[i], packet_->wid);
+      } else {
+        lane_trans.clear_extension<WriteAckExtension>();
+      }
     }
   }
 }
@@ -88,6 +93,7 @@ void SimpleLsu::CollectMemResp() {
       if (packet_->tmask[i] == 1) {
         auto *resp = dmem_port_.resp_port->read();
         assert(resp->is_response_ok());
+        CountPendingWriteAck(*resp, *packet_);
       }
     }
     done_collecting_mem_resp_.notify();

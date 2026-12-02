@@ -89,12 +89,14 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
     });
     RunBench("write_through_bench", [this] {
       TestWriteThroughHitUpdatesCacheAndMemory();
+      TestWriteThroughMissReplayAwaitsAck();
     });
     RunBench("dirty_victim_bench", [this] {
       TestWriteBackDirtyVictimWriteback();
     });
     RunBench("non_cacheable_bench", [this] {
       TestNonCacheableBypassPriority();
+      TestBypassWriteAwaitsNoAck();
     });
     RunBench("core_bypass_bench", [this] {
       TestCoreBypassDoesNotDelayMiss();
@@ -364,11 +366,13 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
     CacheModuleTester view(write_no_allocate_bench_.cache_);
     const auto write_data = Sequence(4, 0x90);
 
-    auto *write = write_no_allocate_bench_.core_.SendWrite(0x04, write_data);
+    auto *write = write_no_allocate_bench_.core_.SendWrite(0x04, write_data, 9);
     Expect(write_no_allocate_bench_.WaitForCoreResponses(1),
            "write-no-allocate miss completes to the core");
     Expect(write_no_allocate_bench_.core_.HasResponse(write),
            "write-no-allocate core write response is observed");
+    Expect(IsAckPending(write),
+           "write-no-allocate response awaits a write ack");
     Expect(write_no_allocate_bench_.WaitForMemoryRequests(1),
            "write-no-allocate miss reaches memory");
     ExpectWriteRequest(
@@ -386,10 +390,15 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
     }
     Expect(write_no_allocate_bench_.memory_.request_count() == 1,
            "same-line read waits for write-no-allocate memory response");
+    Expect(write_no_allocate_bench_.write_acks_.tags.empty(),
+           "write-no-allocate ack waits for the memory response");
 
     write_no_allocate_bench_.memory_.RespondAt(0);
     Expect(write_no_allocate_bench_.WaitForMemoryRequests(2, 32),
            "read after write-no-allocate miss still misses in cache");
+    Expect(
+        write_no_allocate_bench_.write_acks_.tags == std::vector<uint64_t>{9},
+        "memory response reports the write-no-allocate ack once");
     ExpectReadRequest(write_no_allocate_bench_, 1, 0x00, 16,
                       "read after write-no-allocate miss issues block read");
 
@@ -412,11 +421,13 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
 
     FillLineWithRead(write_through_bench_, 0x00, original_block);
 
-    auto *write = write_through_bench_.core_.SendWrite(0x04, patch);
+    auto *write = write_through_bench_.core_.SendWrite(0x04, patch, 7);
     Expect(write_through_bench_.WaitForCoreResponses(2),
            "write-through hit completes to the core");
     Expect(write_through_bench_.core_.HasResponse(write),
            "write-through core write response is observed");
+    Expect(IsAckPending(write),
+           "write-through hit response awaits a write ack");
     Expect(write_through_bench_.WaitForMemoryRequests(2),
            "write-through hit emits a memory write");
     ExpectWriteRequest(write_through_bench_, 1, 0x00,
@@ -440,6 +451,8 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
     }
     Expect(write_through_bench_.core_.response_count() == 2,
            "same-line read waits for write-through memory response");
+    Expect(write_through_bench_.write_acks_.tags.empty(),
+           "write-through ack waits for the memory response");
 
     write_through_bench_.memory_.RespondAt(1);
     Expect(write_through_bench_.WaitForCoreResponses(3, 32),
@@ -448,11 +461,48 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
            "read after write-through hit response is observed");
     Expect(PayloadData(read) == patch,
            "read after write-through hit observes the patched bytes");
+    Expect(write_through_bench_.write_acks_.tags == std::vector<uint64_t>{7},
+           "memory response reports the write-through ack once");
     for (size_t i = 0; i < 4; ++i) {
       write_through_bench_.AdvanceCycle();
     }
     Expect(write_through_bench_.memory_.request_count() == request_count,
            "read after write-through hit does not issue a memory request");
+  }
+
+  // A write-allocate miss writes through when its replay hits the refill.
+  void TestWriteThroughMissReplayAwaitsAck() {
+    auto &bench = write_through_bench_;
+    const size_t refill_index = bench.memory_.request_count();
+    const size_t response_count = bench.core_.response_count();
+    const size_t ack_count = bench.write_acks_.tags.size();
+
+    auto *write = bench.core_.SendWrite(0x14, Sequence(4, 0xB0), 11);
+    Expect(bench.WaitForMemoryRequests(refill_index + 1),
+           "write-allocate miss reaches memory");
+    ExpectReadRequest(bench, refill_index, 0x10, 16,
+                      "write-allocate miss reads its line");
+    bench.memory_.RespondAt(refill_index, Sequence(16, 0x20));
+    Expect(bench.WaitForCoreResponses(response_count + 1, 32),
+           "replayed write completes to the core");
+    Expect(bench.core_.HasResponse(write) && IsAckPending(write),
+           "replayed write-through response awaits a write ack");
+    Expect(bench.WaitForMemoryRequests(refill_index + 2),
+           "replayed write reaches memory");
+    for (size_t i = 0; i < 4; ++i) {
+      bench.AdvanceCycle();
+    }
+    Expect(bench.write_acks_.tags.size() == ack_count,
+           "replayed write ack waits for the memory response");
+
+    bench.memory_.RespondAt(refill_index + 1);
+    for (size_t i = 0; i < 8 && bench.write_acks_.tags.size() == ack_count;
+         ++i) {
+      bench.AdvanceCycle();
+    }
+    Expect(bench.write_acks_.tags.size() == ack_count + 1 &&
+               bench.write_acks_.tags.back() == 11,
+           "memory response reports the replayed write ack once");
   }
 
   void TestWriteBackDirtyVictimWriteback() {
@@ -532,6 +582,26 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
            "write-buffer request is sent after the MSHR read request");
     Expect(view.Queues().mem_inflight_packets == 2,
            "read and write memory requests are both tracked as inflight");
+  }
+
+  // A bypassed write is answered only after memory performs it.
+  void TestBypassWriteAwaitsNoAck() {
+    auto &bench = non_cacheable_bench_;
+    const size_t request_index = bench.memory_.request_count();
+    const size_t response_count = bench.core_.response_count();
+    auto *write = bench.core_.SendWrite(0x20, Sequence(4, 0x70), 5);
+    Expect(bench.WaitForMemoryRequests(request_index + 1),
+           "non-cacheable write reaches memory");
+    bench.memory_.RespondAt(request_index);
+    Expect(bench.WaitForCoreResponses(response_count + 1, 32),
+           "non-cacheable write completes to the core");
+    Expect(bench.core_.HasResponse(write) && !IsAckPending(write),
+           "non-cacheable write response awaits no write ack");
+    for (size_t i = 0; i < 4; ++i) {
+      bench.AdvanceCycle();
+    }
+    Expect(bench.write_acks_.tags.empty(),
+           "non-cacheable write reports no write ack");
   }
 
   void TestNonCacheableBypassPriority() {

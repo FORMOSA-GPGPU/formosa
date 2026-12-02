@@ -20,6 +20,7 @@
 
 #include "cores/pipelined/packet.h"
 #include "tlm_extensions/atomic_extension.h"
+#include "tlm_extensions/write_ack.h"
 
 namespace simtix::pipelined {
 
@@ -43,6 +44,12 @@ class Lsu : public sc_module {
   }
 
  protected:
+  // Tags a store with its warp ID so the cache can report its write ack.
+  static void RequestWriteAck(tlm::tlm_generic_payload &trans,
+                              WriteAckExtension &ext, uint32_t wid);
+  // Counts on `packet` each response whose write ack is still pending.
+  static void CountPendingWriteAck(const tlm::tlm_generic_payload &resp,
+                                   Packet &packet);
   static void SetupAtomicExtensions(
       const Packet &packet, std::vector<std::unique_ptr<AtomicExtension>> &exts,
       std::vector<tlm::tlm_generic_payload> &trans, AtomicExtension::Op op);

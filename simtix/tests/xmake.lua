@@ -15,6 +15,7 @@ target("simtix-pipelined-abort-test", function()
   add_deps("simtix")
   add_tests("normal", { run_timeout = 10000 })
   add_tests("ghost", { runargs = { "ghost" }, run_timeout = 10000 })
+  add_tests("coalescing", { runargs = { "coalescing" }, run_timeout = 10000 })
 end)
 
 target("lv", function()

@@ -26,6 +26,7 @@
 #include "cache/param.h"
 #include "cache/policies.h"
 #include "tlm_extensions/atomic_extension.h"
+#include "tlm_extensions/write_ack.h"
 
 namespace {
 
@@ -420,6 +421,7 @@ class CoreEndpoint : public sc_core::sc_module {
   ~CoreEndpoint() override {
     for (auto &payload : payloads_) {
       payload->clear_extension<simtix::AtomicExtension>();
+      payload->clear_extension<simtix::WriteAckExtension>();
     }
   }
 
@@ -427,9 +429,12 @@ class CoreEndpoint : public sc_core::sc_module {
     return Send(address, tlm::TLM_READ_COMMAND, std::vector<uint8_t>(size, 0));
   }
 
-  tlm::tlm_generic_payload *SendWrite(uint64_t address,
-                                      std::vector<uint8_t> data) {
-    return Send(address, tlm::TLM_WRITE_COMMAND, std::move(data));
+  // A write-ack tag asks the cache to report when memory performs the write.
+  tlm::tlm_generic_payload *SendWrite(
+      uint64_t address, std::vector<uint8_t> data,
+      std::optional<uint64_t> write_ack_tag = std::nullopt) {
+    return Send(address, tlm::TLM_WRITE_COMMAND, std::move(data), std::nullopt,
+                0, write_ack_tag);
   }
 
   tlm::tlm_generic_payload *SendAtomic(uint64_t address,
@@ -470,7 +475,8 @@ class CoreEndpoint : public sc_core::sc_module {
   tlm::tlm_generic_payload *Send(
       uint64_t address, tlm::tlm_command command, std::vector<uint8_t> data,
       std::optional<simtix::AtomicExtension::Op> atomic_op = std::nullopt,
-      uint64_t compare_value = 0) {
+      uint64_t compare_value = 0,
+      std::optional<uint64_t> write_ack_tag = std::nullopt) {
     auto payload = std::make_unique<tlm::tlm_generic_payload>();
     auto owned_data = std::make_unique<std::vector<uint8_t>>(std::move(data));
     payload->set_address(address);
@@ -486,6 +492,12 @@ class CoreEndpoint : public sc_core::sc_module {
       ext->compare_value = compare_value;
       payload->set_extension(ext.get());
       atomic_exts_.push_back(std::move(ext));
+    }
+    if (write_ack_tag.has_value()) {
+      auto ext = std::make_unique<simtix::WriteAckExtension>();
+      ext->tag = *write_ack_tag;
+      payload->set_extension(ext.get());
+      write_ack_exts_.push_back(std::move(ext));
     }
 
     tlm::tlm_generic_payload *gp = payload.get();
@@ -528,6 +540,7 @@ class CoreEndpoint : public sc_core::sc_module {
   }
 
   std::vector<std::unique_ptr<simtix::AtomicExtension>> atomic_exts_;
+  std::vector<std::unique_ptr<simtix::WriteAckExtension>> write_ack_exts_;
   std::vector<std::unique_ptr<tlm::tlm_generic_payload>> payloads_;
   std::vector<std::unique_ptr<std::vector<uint8_t>>> owned_data_;
   std::vector<tlm::tlm_generic_payload *> responses_;
@@ -631,6 +644,31 @@ class MemoryEndpoint : public sc_core::sc_module {
   sc_core::sc_event end_req_event_;
 };
 
+bool IsAckPending(const tlm::tlm_generic_payload *gp) {
+  const auto *ext = gp->get_extension<simtix::WriteAckExtension>();
+  return ext != nullptr && ext->ack_pending;
+}
+
+// Records the tags the cache puts to its write-ack channel.
+class WriteAckRecorder : public sc_core::sc_module {
+ public:
+  explicit WriteAckRecorder(sc_core::sc_module_name name)
+      : sc_core::sc_module(name), channel("channel", 4) {
+    SC_METHOD(Drain);
+    sensitive << channel.ok_to_get();
+    dont_initialize();
+  }
+
+  tlm::tlm_fifo<uint64_t> channel;
+  std::vector<uint64_t> tags;
+
+ private:
+  void Drain() {
+    uint64_t tag = 0;
+    while (channel.nb_get(tag)) tags.push_back(tag);
+  }
+};
+
 class CacheBench : public sc_core::sc_module {
  public:
   CacheBench(sc_core::sc_module_name name, Param param)
@@ -638,10 +676,12 @@ class CacheBench : public sc_core::sc_module {
         clock_("clock"),
         core_("core"),
         memory_("memory"),
+        write_acks_("write_acks"),
         cache_("cache", param) {
     cache_.clock(clock_);
     core_.socket.bind(cache_.sink()->port);
     cache_.set_target(&memory_.socket);
+    cache_.set_write_ack_target(&write_acks_.channel);
   }
 
   void AdvanceCycle() {
@@ -674,6 +714,7 @@ class CacheBench : public sc_core::sc_module {
   sc_core::sc_signal<bool> clock_;
   CoreEndpoint core_;
   MemoryEndpoint memory_;
+  WriteAckRecorder write_acks_;
   Cache cache_;
 };
 

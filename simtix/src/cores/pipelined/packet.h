@@ -45,6 +45,9 @@ struct Packet {
   uint8_t pri_buf;
   sc_time timestamp;
 
+  // Memory responses of this instruction whose write ack is still pending.
+  uint32_t pending_write_acks = 0;
+
   bool is_stack_access = false;
   bool is_scalarizable = false;
   // I-Buffer flush stats only count originals (!is_shared).
@@ -80,6 +83,7 @@ class PacketPool {
   void Release(Packet *p) {
     p->unique_id = 0;
     p->iword = 0;
+    p->pending_write_acks = 0;
     p->is_stack_access = false;
     p->is_scalarizable = false;
     p->is_shared = false;

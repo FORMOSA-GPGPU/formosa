@@ -124,6 +124,7 @@ class CoalescingOutstandingLsu : public Lsu {
         slot.ip_exts.emplace_back(new lv::IpExtension);
         slot.atomic_exts.emplace_back(new AtomicExtension);
         slot.lsu_exts.emplace_back(new LsuTransExtension);
+        slot.write_ack_exts.emplace_back(new WriteAckExtension);
       }
       free_slots_.push(slot_id);
     }
@@ -150,6 +151,7 @@ class CoalescingOutstandingLsu : public Lsu {
       for (auto &payload : slot.trans) {
         payload.clear_extension<lv::IpExtension>();
         payload.clear_extension<LsuTransExtension>();
+        payload.clear_extension<WriteAckExtension>();
       }
     }
   }
@@ -182,6 +184,7 @@ class CoalescingOutstandingLsu : public Lsu {
     std::vector<std::unique_ptr<lv::IpExtension>> ip_exts;
     std::vector<std::unique_ptr<AtomicExtension>> atomic_exts;
     std::vector<std::unique_ptr<LsuTransExtension>> lsu_exts;
+    std::vector<std::unique_ptr<WriteAckExtension>> write_ack_exts;
     // Declared last so payloads are destroyed before their extension owners.
     std::vector<tlm::tlm_generic_payload> trans;
   };

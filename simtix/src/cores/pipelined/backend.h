@@ -99,6 +99,7 @@ class Backend : public sc_module {
         pending_barrier_wpc_(num_local_warps_),
         pending_exceptions_(num_local_warps_),
         pending_aborts_(false, num_local_warps_),
+        pending_write_acks_(num_local_warps_),
         alu_delay_q_("alu_delay_q_", pp.alu_latency, pp.alu_ticks_per_output),
         mdu_delay_q_("mdu_delay_q_", pp.mdu_latency, pp.mdu_ticks_per_output),
         fpu_delay_q_("fpu_delay_q_", pp.fpu_latency, pp.fpu_ticks_per_output),
@@ -188,8 +189,17 @@ class Backend : public sc_module {
   }
 
   // Reports the aborted warp through NotifyAborted once the instructions it
-  // issued have retired, dropping any trap they raised.
+  // issued have retired and their writes are performed, dropping any trap
+  // they raised.
   void Abort(uint32_t wid) { pending_aborts_[get_local_wid(wid)] = 1; }
+
+  // Called by the core once memory performs a write of `wid` that the cache
+  // answered early.
+  void ReceiveWriteAck(uint32_t wid) {
+    const uint32_t local_wid = get_local_wid(wid);
+    --pending_write_acks_[local_wid];
+    CheckWriteAckBalance(local_wid);
+  }
 
  private:
   void Tick() {
@@ -214,6 +224,8 @@ class Backend : public sc_module {
   void ProcessPendingAborts();
   void ProcessPendingExceptions();
   void KonataRetire();
+  bool WritesPerformed(uint32_t local_wid) const;
+  void CheckWriteAckBalance(uint32_t local_wid) const;
 
   void UpdateReadyWarps();
   void UpdatePC(Packet *packet);
@@ -290,6 +302,10 @@ class Backend : public sc_module {
   std::vector<PendingException> pending_exceptions_;
   // Aborted warps whose issued instructions have not all retired yet.
   sc_bv_base pending_aborts_;
+  // Write acks each warp still awaits: retired instructions add theirs and
+  // the core subtracts each arriving ack. Signed because an ack may arrive
+  // before its instruction retires.
+  std::vector<int64_t> pending_write_acks_;
 
   struct RetireEntry {
     bool is_flush = false;

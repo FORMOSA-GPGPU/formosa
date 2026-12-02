@@ -21,10 +21,16 @@ local Config = require("ilha.config")
 local System = {}
 System.__index = System
 
+---@class kernel-sim.system.options
+---@field memory? table Parameters of the `simple.Memory`, over the defaults.
+---@field probe? fun(memory_port: sc.Socket): sc.Socket Puts a component between the SM and memory: given the memory's port, returns the port the SM targets.
+
 ---@param prog_name string
 ---@param args string[]
+---@param opts? kernel-sim.system.options
 ---@return kernel-sim.system
-function System.new(prog_name, args)
+function System.new(prog_name, args, opts)
+  opts = opts or {}
   local parser = argparse(prog_name)
   parser:option("--sm", "Stream multiprocessor to simulate"):default("simtix.atomic_sm")
   parser:option("--num_warps", "Number of warps"):convert(tonumber):default(16)
@@ -39,7 +45,11 @@ function System.new(prog_name, args)
   self._clock = sc.clock("clock", self._period)
   self._reset_n = sc.signal("reset_n")
 
-  self._mem = simple.Memory("mem", { size = 0x40000, latency = 0 })
+  local mem_param = { size = 0x40000, latency = 0 }
+  for key, value in pairs(opts.memory or {}) do
+    mem_param[key] = value
+  end
+  self._mem = simple.Memory("mem", mem_param)
 
   --- Configure the SM based on the provided parameters and base configuration
   local config = Config:override({
@@ -68,7 +78,7 @@ function System.new(prog_name, args)
   self._initiator.target = self._sm.port
 
   self._mem.clock = self._clock
-  self._sm.target = self._mem.port
+  self._sm.target = opts.probe and opts.probe(self._mem.port) or self._mem.port
 
   self.num_threads = param.num_lanes * param.num_warps
   self.stats = stats.Group("kernel-sim")
@@ -120,6 +130,7 @@ end
 ---@field mcause integer
 ---@field mepc integer
 ---@field mtval integer
+---@field completed_at number Simulation time, in ns, when the host saw the completion
 
 ---@param kernel_pc integer
 ---@param info_ptr integer
@@ -180,8 +191,11 @@ function System:launch(kernel_pc, info_ptr, group_size)
   self._initiator:add_payload(create_write_payload(wgi_base + 0x0, 1))
   self._initiator:add_payload({ addr = wgi_base + 0x20, value = 1, poll = true })
   sc.start()
+  -- The initiator pauses the simulation on the poll that sees DEQ_VALID.
+  local completed_at = sc.time_stamp() / sc.time(1, sc.time_unit.NS)
 
   local dequeue_info = read_dequeue_info(wgi_base)
+  dequeue_info.completed_at = completed_at
 
   -- Ack the completion
   self._initiator:add_payload(create_write_payload(wgi_base + 0x20, 0))

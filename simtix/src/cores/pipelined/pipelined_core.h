@@ -16,6 +16,7 @@
 #include "cores/pipelined/param.h"
 #include "cores/pipelined/stats.h"
 #include "konata/konata.h"
+#include "tlm_extensions/write_ack.h"
 #include "utils/moving_average.h"
 
 namespace simtix::pipelined {
@@ -34,6 +35,7 @@ class PipelinedCore : public BaseCore,
         aborting_warps_(false, num_warps_),
         executable_warps_(false, num_warps_),
         packet_pool_(param, 10),
+        write_ack_q_("write_ack_q", static_cast<int>(num_warps_)),
         stats_(name, param),
         heartbeat_frequency_(pipe_param.heartbeat_frequency) {
     frontend_.clock.bind(clock);
@@ -81,6 +83,9 @@ class PipelinedCore : public BaseCore,
     cmd_ready_ = true;
     SC_METHOD(Tick);
     sensitive << clock.pos();
+    SC_METHOD(DrainWriteAcks);
+    sensitive << write_ack_q_.ok_to_get();
+    dont_initialize();
 
     // Perfetto tracing
     dynamic_ipc_track_.set_enabled(pipe_param.pftrace);
@@ -102,6 +107,8 @@ class PipelinedCore : public BaseCore,
   }
 
   ilha::WarpCtrl *warp_ctrl() { return static_cast<ilha::WarpCtrl *>(this); }
+
+  WriteAckIf *write_ack() { return &write_ack_q_; }
 
   pipelined::Stats *stats() override { return &stats_; }
   lv::stats::Group stats_group() const override { return stats_; }
@@ -250,6 +257,7 @@ class PipelinedCore : public BaseCore,
   void Abort(const sc_dt::sc_bv_base &cwm);
 
   void Tick();
+  void DrainWriteAcks();
   void EmitHeartbeat(uint64_t instret_now, uint64_t active_cycles_now);
   void ExecuteWarpCtrlCommand(const ilha::WarpCtrlCommand &cmd) override;
 
@@ -267,6 +275,12 @@ class PipelinedCore : public BaseCore,
   WarpMask executable_warps_;
 
   PacketPool packet_pool_;
+
+  // Write-ack tags from the D-cache. A tag put on a clock edge is drained one
+  // delta later, so backends observe it on the next edge regardless of process
+  // order. Sized to the warp count; a full channel only holds the cache's
+  // memory response.
+  tlm::tlm_fifo<uint64_t> write_ack_q_;
 
   std::unique_ptr<konata::KonataTracer<Packet>> tracer_;
 

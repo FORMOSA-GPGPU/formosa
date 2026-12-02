@@ -79,6 +79,8 @@ class Packet {
   std::optional<MshrId> mshr_id = std::nullopt;
   // Whether no other packet of this MSHR entry follows this replay.
   bool is_last_replay = false;
+  // Write-ack tag of the core write this memory write carries, if any.
+  std::optional<uint64_t> write_ack_tag = std::nullopt;
 
   /**
    * @brief Return which payload storage currently backs this packet.
@@ -189,6 +191,7 @@ class Packet {
     victim_address = 0;
     mshr_id = std::nullopt;
     is_last_replay = false;
+    write_ack_tag = std::nullopt;
   }
 
  private:

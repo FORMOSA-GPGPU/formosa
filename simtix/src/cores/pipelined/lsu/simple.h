@@ -23,17 +23,24 @@ class SimpleLsu : public Lsu {
       : Lsu(name), num_lanes_(param.num_lanes), trans_(param.num_lanes) {
     exts_.reserve(num_lanes_);
     atomic_exts_.reserve(num_lanes_);
+    write_ack_exts_.reserve(num_lanes_);
     for (uint32_t i = 0; i < num_lanes_; ++i) {
       trans_[i].set_mm(lv::mm::Static);
       exts_.emplace_back(new lv::IpExtension);
       atomic_exts_.emplace_back(new AtomicExtension);
+      write_ack_exts_.emplace_back(new WriteAckExtension);
     }
     SC_THREAD(HandleProc);
     SC_THREAD(IssueMemReq);
     SC_THREAD(CollectMemResp);
   }
 
-  ~SimpleLsu() override { ClearAtomicExtensions(trans_); }
+  ~SimpleLsu() override {
+    ClearAtomicExtensions(trans_);
+    for (auto &payload : trans_) {
+      payload.clear_extension<WriteAckExtension>();
+    }
+  }
 
   size_t instruction_capacity() const override { return 1; }
 
@@ -82,6 +89,7 @@ class SimpleLsu : public Lsu {
   const uint32_t num_lanes_;
   std::vector<std::unique_ptr<lv::IpExtension>> exts_;
   std::vector<std::unique_ptr<AtomicExtension>> atomic_exts_;
+  std::vector<std::unique_ptr<WriteAckExtension>> write_ack_exts_;
   std::vector<tlm::tlm_generic_payload> trans_;
 };
 

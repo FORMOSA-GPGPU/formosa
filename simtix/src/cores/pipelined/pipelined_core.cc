@@ -36,6 +36,19 @@ void PipelinedCore::Tick() {
   }
 }
 
+void PipelinedCore::DrainWriteAcks() {
+  uint64_t tag = 0;
+  while (write_ack_q_.nb_get(tag)) {
+    // LSUs tag their writes with the warp ID.
+    if (tag >= num_warps_) {
+      LV_FATAL("{}: write ack tag {} is not a warp ID (num_warps={})", name(),
+               tag, num_warps_);
+    }
+    const auto wid = static_cast<uint32_t>(tag);
+    backends_[get_backend_id(wid)].ReceiveWriteAck(wid);
+  }
+}
+
 void PipelinedCore::EmitHeartbeat(uint64_t instret_now,
                                   uint64_t active_cycles_now) {
   uint64_t delta_instret = instret_now >= last_heartbeat_instret_
@@ -188,6 +201,9 @@ LV_BINDING(simtix, PipelinedCore)
               lv::doc("Subcore instances"))
     .property("warp_ctrl", &PipelinedCore::warp_ctrl,
               lv::doc("Warp-control interface"))
+    .property("write_ack", &PipelinedCore::write_ack,
+              lv::doc("Channel that receives the write acks of the core's "
+                      "stores"))
     .property("stats", &PipelinedCore::stats_group,
               lv::doc("Statistics group"));
 

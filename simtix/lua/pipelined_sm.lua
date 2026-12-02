@@ -264,6 +264,9 @@ function PipelinedSM.new(name, options)
 
   self._icache.target = self._mux.from
   self._dcache.target = self._mux.from
+  -- A warp exits only after the D-cache reports its write-through writes
+  -- performed beyond it.
+  self._dcache.write_ack_target = self._core.write_ack
 
   return self
 end

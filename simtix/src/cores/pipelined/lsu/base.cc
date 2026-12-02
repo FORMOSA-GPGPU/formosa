@@ -11,6 +11,19 @@ namespace simtix::pipelined {
 Lsu::Lsu(const sc_module_name &name)
     : sc_module(name), dmem_port_("dmem_port") {}
 
+void Lsu::RequestWriteAck(tlm::tlm_generic_payload &trans,
+                          WriteAckExtension &ext, uint32_t wid) {
+  ext.tag = wid;
+  ext.ack_pending = false;
+  trans.set_extension(&ext);
+}
+
+void Lsu::CountPendingWriteAck(const tlm::tlm_generic_payload &resp,
+                               Packet &packet) {
+  const auto *ext = resp.get_extension<WriteAckExtension>();
+  if (ext != nullptr && ext->ack_pending) ++packet.pending_write_acks;
+}
+
 void Lsu::SetupAtomicExtensions(
     const Packet &packet, std::vector<std::unique_ptr<AtomicExtension>> &exts,
     std::vector<tlm::tlm_generic_payload> &trans, AtomicExtension::Op op) {

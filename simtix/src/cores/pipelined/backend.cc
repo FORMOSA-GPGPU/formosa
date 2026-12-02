@@ -333,7 +333,7 @@ void Backend::ProcessPendingAborts() {
   // trap still pending for it.
   for (uint32_t local_wid = 0; local_wid < num_local_warps_; ++local_wid) {
     if (!pending_aborts_[local_wid].to_bool() ||
-        inflight_counter_[local_wid] != 0) {
+        inflight_counter_[local_wid] != 0 || !WritesPerformed(local_wid)) {
       continue;
     }
 
@@ -348,6 +348,7 @@ void Backend::ProcessPendingExceptions() {
   // Notify exceptions only when
   // 1. Any thread in this warp reaches the exception state
   // 2. There is not any inflight instruction for this warp
+  // 3. Memory has performed every write of this warp
   const auto &active_warps = core_->active_warps().val();
 
   for (uint32_t local_wid = 0; local_wid < num_local_warps_; ++local_wid) {
@@ -355,7 +356,8 @@ void Backend::ProcessPendingExceptions() {
     bool is_active = active_warps[wid] == 1;
     auto &pending_exception = pending_exceptions_[local_wid];
 
-    if (pending_exception.valid && inflight_counter_[local_wid] == 0) {
+    if (pending_exception.valid && inflight_counter_[local_wid] == 0 &&
+        WritesPerformed(local_wid)) {
       if (is_active) {
         core_->NotifyException(wid, pending_exception.wpc,
                                pending_exception.cause, pending_exception.tval);
@@ -382,7 +384,10 @@ void Backend::ProcessWarpStates() {
     }
 
     if (lane_state_.AllExited(local_wid)) {
-      core_->NotifyEcall(wid, pending_ecall_wpc_[local_wid]);
+      // An exited warp's writes must be visible to whoever observes its exit.
+      if (WritesPerformed(local_wid)) {
+        core_->NotifyEcall(wid, pending_ecall_wpc_[local_wid]);
+      }
     } else if (lane_state_.BarrierReady(local_wid)) {
       if (lane_state_.IsWarpBarrier(local_wid)) {
         ResumeFromBarrier(wid);
@@ -665,6 +670,27 @@ void Backend::UpdatePri(Packet *packet) {
   }
 }
 
+// Whether memory has performed every write the warp's retired instructions
+// were answered early for. Call only once the warp has no inflight
+// instruction.
+bool Backend::WritesPerformed(uint32_t local_wid) const {
+  assert(inflight_counter_[local_wid] == 0);
+  assert(pending_write_acks_[local_wid] >= 0);
+  return pending_write_acks_[local_wid] == 0;
+}
+
+// Once the warp has no inflight instruction, every response has been counted,
+// so a negative balance is an ack without a write rather than one that
+// overtook its retire. Checked after every ack and retire, so the excess
+// cannot cancel a write of the warp ID's next use.
+void Backend::CheckWriteAckBalance(uint32_t local_wid) const {
+  const int64_t pending = pending_write_acks_[local_wid];
+  if (inflight_counter_[local_wid] == 0 && pending < 0) {
+    LV_FATAL("{}: warp {} received {} write ack(s) without a pending write",
+             name(), get_wid(local_wid), -pending);
+  }
+}
+
 void Backend::FlushPacket(Packet *packet, FlushReason reason) {
   if (!packet->is_shared) {
     core_->stats()->RecordInvalidation(reason);
@@ -676,7 +702,10 @@ void Backend::FlushPacket(Packet *packet, FlushReason reason) {
 void Backend::RetirePacket(Packet *packet) {
   uint32_t wid = packet->wid;
   ExecFlag flag = packet->flag;
-  inflight_counter_[get_local_wid(wid)]--;
+  const uint32_t local_wid = get_local_wid(wid);
+  inflight_counter_[local_wid]--;
+  pending_write_acks_[local_wid] += packet->pending_write_acks;
+  CheckWriteAckBalance(local_wid);
   retire_pool_.push_back({.is_flush = false, .packet = packet});
 
   // Pre-calculate flags to avoid redundant function calls

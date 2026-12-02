@@ -18,6 +18,7 @@ void CoalescingOutstandingLsu::SetupAtomicTrans(InflightSlot &slot,
     if (slot.packet->tmask[lane] != 1) continue;
     auto &lane_trans = slot.trans[lane];
     lane_trans.clear_extension<AtomicExtension>();
+    lane_trans.clear_extension<WriteAckExtension>();
     lane_trans.set_command(tlm::TLM_READ_COMMAND);
     lane_trans.set_address(slot.packet->addr_buf[lane]);
     lane_trans.set_data_length(length);
@@ -58,10 +59,14 @@ void CoalescingOutstandingLsu::SetupLineTrans(InflightSlot &slot,
     slot.lsu_exts[req_id]->slot_id = slot.slot_id;
     slot.lsu_exts[req_id]->req_id = req_id;
 
-    // For store, we need to set byte enables
+    // For store, we need to set byte enables and request its write ack
     if (command == tlm::TLM_WRITE_COMMAND) {
       line_trans.set_byte_enable_ptr(GetStrbBuffer(slot, req_id));
       line_trans.set_byte_enable_length(cache_block_size_);
+      RequestWriteAck(line_trans, *slot.write_ack_exts[req_id],
+                      slot.packet->wid);
+    } else {
+      line_trans.clear_extension<WriteAckExtension>();
     }
   }
 }
@@ -297,6 +302,7 @@ void CoalescingOutstandingLsu::CollectMemResp() {
       assert(lsu_extension->req_id < slot.total_reqs);
     }
     assert(slot.received_reqs < slot.total_reqs);
+    CountPendingWriteAck(*resp, *packet);
 
     if (++slot.received_reqs == slot.total_reqs) {
       if (is_atomic) {
