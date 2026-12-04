@@ -25,7 +25,7 @@
     };
     formosa-pocl-src = {
       url =
-        "git+https://github.com/FORMOSA-GPGPU/formosa-pocl.git?rev=ad7a17c9e58d88b8093d109cd0e29a1c7967cb83&shallow=1&submodules=1";
+        "git+https://github.com/FORMOSA-GPGPU/formosa-pocl.git?rev=5d5b8b9e6184938bfe1a5817a48d3e6d8c5fb415&shallow=1&submodules=1";
       flake = false;
     };
 

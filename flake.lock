@@ -57,17 +57,17 @@
     "formosa-pocl-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1795669141,
-        "narHash": "sha256-W63bpKsWMw8E54tJFBoPhgKr0nON1nAiZ+kl6lrg84M=",
+        "lastModified": 1796363688,
+        "narHash": "sha256-o/ncjzGCpr47cjaw0Lnd5hmoEsy8uCUyV3pBpcMkki0=",
         "ref": "refs/heads/formosa/main",
-        "rev": "ad7a17c9e58d88b8093d109cd0e29a1c7967cb83",
+        "rev": "5d5b8b9e6184938bfe1a5817a48d3e6d8c5fb415",
         "shallow": true,
         "submodules": true,
         "type": "git",
         "url": "https://github.com/FORMOSA-GPGPU/formosa-pocl.git"
       },
       "original": {
-        "rev": "ad7a17c9e58d88b8093d109cd0e29a1c7967cb83",
+        "rev": "5d5b8b9e6184938bfe1a5817a48d3e6d8c5fb415",
         "shallow": true,
         "submodules": true,
         "type": "git",
