@@ -42,6 +42,9 @@ class ObjectPool {
 
   void Release(T* obj) { free_list_.push_back(obj); }
 
+  // Number of objects the pool owns, free or acquired.
+  size_t size() const { return pool_.size(); }
+
  private:
   template <std::size_t... Indices>
   std::unique_ptr<T> CreateObject(std::index_sequence<Indices...>) {

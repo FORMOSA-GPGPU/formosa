@@ -178,6 +178,39 @@ uint64_t ApplyAtomicOp64(simtix::AtomicExtension::Op op, uint64_t old_value,
 
 namespace simtix::cache {
 
+namespace {
+
+/**
+ * @brief Upper bound on the packets one cache holds at once.
+ *
+ * Sums the capacity of every holder between packet acquire and release. A
+ * packet that moves through several holders is counted in the one that bounds
+ * it. Update this sum when a new holder of `Packet *` is added.
+ *
+ * @param p Cache parameters.
+ * @return Packet count that the pool reserves at construction.
+ */
+size_t MaxLivePackets(const Param &p) {
+  const size_t queue = p.pipeline_queue_size;
+  // Core-request packets, from acceptance to the core response.
+  // Core request, tag response, replay, bypass request and core response.
+  const size_t core_queues = 5 * queue;
+  // Requests holding a memory response slot, up to the response queue size.
+  const size_t memory_responses = p.mshr_entries + queue;
+  const size_t mshr_targets = p.mshr_entries * p.mshr_subentries;
+  // Atomic sequencer and atomic write latch.
+  const size_t atomic_holders = 2;
+  // Cache-owned packets.
+  const size_t refills = p.mshr_entries;
+  // Write-buffer input queue and entries.
+  const size_t write_buffer = queue + p.write_buffer_entries;
+  const size_t victim_buffer = p.victim_buffer_entries;
+  return core_queues + memory_responses + mshr_targets + atomic_holders +
+         refills + write_buffer + victim_buffer;
+}
+
+}  // namespace
+
 Cache::Cache(const sc_module_name &name, const Param &p)
     : sc_module(name),
       config_(p),
@@ -188,7 +221,7 @@ Cache::Cache(const sc_module_name &name, const Param &p)
             }),
       source_("source"),
       stats_(name),
-      packet_pool_(),
+      packet_pool_(MaxLivePackets(p)),
       mem_payload_pool_(p.block_size_bytes),
       tag_array_(p),
       data_array_(p),
@@ -771,7 +804,7 @@ Packet *Cache::SelectTagArrayPacket() {
           StartForwardedAtomic(packet);
         return nullptr;
       }
-      if (ShouldStallForLineEscapeHazard(packet)) {
+      if (ShouldStallBypassRequestForLineEscapeHazard(packet)) {
         MarkBlockReason("escape_hazard", false);
         LogPacketEvent(cache_log::Category::kArb, "blocked", "escape_hazard",
                        "bypass_request", packet);

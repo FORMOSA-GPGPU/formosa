@@ -222,7 +222,7 @@ class CacheModuleTester {
   }
 
   void InjectWatchdogInternalStall(uint64_t line_address) {
-    dut_.line_escape_hazards_[line_address] = 1;
+    dut_.line_escape_hazards_[line_address].total = 1;
     dut_.deadlock_watchdog_.last_snapshot = dut_.MakeWatchdogSnapshot();
     dut_.MarkBlockReason("test_internal_stall", false);
   }
@@ -287,6 +287,8 @@ class CacheModuleTester {
         .capacity = write_buffer.config_.write_buffer_entries,
     };
   }
+
+  size_t PacketPoolSize() const { return dut_.packet_pool_.size(); }
 
   StatisticsSnapshot Statistics() const {
     return StatisticsSnapshot{

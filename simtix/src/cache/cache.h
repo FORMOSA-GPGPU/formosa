@@ -277,6 +277,7 @@ class Cache : public sc_module, public PacketLifecycleIntf {
   bool TryProcessDataArrayHit(Packet *packet);
   bool HasLineEscapeHazard(uint64_t line_address) const;
   bool ShouldStallForLineEscapeHazard(const Packet *packet) const;
+  bool ShouldStallBypassRequestForLineEscapeHazard(const Packet *packet) const;
   bool WriteBufferInputBackpressured() const;
   bool ShouldPrioritizeWriteBufferMemRequest() const;
   bool ShouldDeferMshrMemRequestForWriteBuffer() const;
@@ -372,7 +373,13 @@ class Cache : public sc_module, public PacketLifecycleIntf {
   uint64_t progress_epoch_ = 0;
   DeadlockWatchdog deadlock_watchdog_;
   bool defer_mshr_mem_req_for_write_buffer_ = false;
-  std::unordered_map<uint64_t, size_t> line_escape_hazards_;
+  // Active escape operations on one line; non_atomic_bypass counts the
+  // subset that are non-atomic bypass requests.
+  struct LineEscapeHazard {
+    size_t total = 0;
+    size_t non_atomic_bypass = 0;
+  };
+  std::unordered_map<uint64_t, LineEscapeHazard> line_escape_hazards_;
 };
 
 }  // namespace simtix::cache

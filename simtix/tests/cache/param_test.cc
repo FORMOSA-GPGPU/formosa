@@ -30,6 +30,7 @@ SCENARIO("Cache Param parses canonical Lua field names", "[cache][param]") {
   table["mshr_entries"] = std::size_t{12};
   table["victim_buffer_entries"] = std::size_t{6};
   table["set_index_shift"] = std::size_t{2};
+  table["allow_same_line_bypass_overlap"] = true;
 
   const Param param = ParseParam(table);
 
@@ -37,6 +38,7 @@ SCENARIO("Cache Param parses canonical Lua field names", "[cache][param]") {
   CHECK(param.mshr_entries == 12);
   CHECK(param.victim_buffer_entries == 6);
   CHECK(param.set_index_shift == 2);
+  CHECK(param.allow_same_line_bypass_overlap);
 }
 
 SCENARIO("Cache Param parses set_index_function", "[cache][param]") {

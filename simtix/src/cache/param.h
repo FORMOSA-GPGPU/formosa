@@ -70,6 +70,11 @@ struct Param {
   // line address for lookup, victim selection and command scans.
   SetIndexFunction set_index_function = SetIndexFunction::kModulo;
 
+  // Let a non-atomic bypass request issue while every active escape on its
+  // line is an older non-atomic bypass request. Enable only when the path
+  // below this cache keeps requests to the same address in issue order.
+  bool allow_same_line_bypass_overlap = false;
+
   // Trace config
   bool pftrace = false;
   std::optional<std::string> konata_trace_out = std::nullopt;
@@ -143,6 +148,11 @@ struct Param {
                         {SetIndexFunction::kModulo, "modulo"},
                         {SetIndexFunction::kIpoly, "ipoly"},
                     }),
+      LV_FIELD(allow_same_line_bypass_overlap,
+               "Let a non-atomic bypass request issue while every active "
+               "escape on its line is an older non-atomic bypass request; "
+               "requires a downstream path that keeps requests to the same "
+               "address in issue order"),
       LV_FIELD(pftrace, "Enable Perfetto trace"),
       LV_FIELD(konata_trace_out, "Output path for Konata trace (optional)"));
 };

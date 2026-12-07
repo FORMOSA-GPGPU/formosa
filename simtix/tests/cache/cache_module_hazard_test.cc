@@ -86,6 +86,46 @@ class CacheModuleHazardTestRunner : public CacheModuleTestRunnerBase {
             "wna_stalled_hazard_bench",
             MakeParam(WriteMissPolicy::kWriteNoAllocate,
                       WriteHitPolicy::kWriteThrough, 1, 2, 1, 4, 2)),
+        same_line_bypass_overlap_on_bench_(
+            "same_line_bypass_overlap_on_bench",
+            [] {
+              auto param =
+                  MakeParam(WriteMissPolicy::kWriteNoAllocate,
+                            WriteHitPolicy::kWriteThrough, 1, 4, 1, 2, 2);
+              param.non_cacheable_regions.push_back(
+                  {.addr = 0x1000, .size = 0x1000});
+              param.allow_same_line_bypass_overlap = true;
+              return param;
+            }()),
+        packet_pool_overlap_bench_(
+            "packet_pool_overlap_bench",
+            [] {
+              auto param =
+                  MakeParam(WriteMissPolicy::kWriteNoAllocate,
+                            WriteHitPolicy::kWriteThrough, 1, 4, 1, 2, 4);
+              param.non_cacheable_regions.push_back(
+                  {.addr = 0x1000, .size = 0x1000});
+              param.allow_same_line_bypass_overlap = true;
+              return param;
+            }()),
+        cached_same_address_bench_(
+            "cached_same_address_bench",
+            [] {
+              auto param = MakeParam(WriteMissPolicy::kWriteAllocate,
+                                     WriteHitPolicy::kWriteBack, 1, 2, 3, 4, 2);
+              param.atomic_linearization = true;
+              return param;
+            }()),
+        same_line_bypass_overlap_off_bench_(
+            "same_line_bypass_overlap_off_bench",
+            [] {
+              auto param =
+                  MakeParam(WriteMissPolicy::kWriteNoAllocate,
+                            WriteHitPolicy::kWriteThrough, 1, 4, 1, 2, 2);
+              param.non_cacheable_regions.push_back(
+                  {.addr = 0x1000, .size = 0x1000});
+              return param;
+            }()),
         dirty_victim_stalled_hazard_bench_(
             "dirty_victim_stalled_hazard_bench",
             MakeParam(WriteMissPolicy::kWriteAllocate,
@@ -141,6 +181,10 @@ class CacheModuleHazardTestRunner : public CacheModuleTestRunnerBase {
     replay_order_wa_bench_.clock_.write(false);
     replay_order_wna_bench_.clock_.write(false);
     refill_eviction_bench_.clock_.write(false);
+    same_line_bypass_overlap_on_bench_.clock_.write(false);
+    same_line_bypass_overlap_off_bench_.clock_.write(false);
+    packet_pool_overlap_bench_.clock_.write(false);
+    cached_same_address_bench_.clock_.write(false);
     wait(sc_core::SC_ZERO_TIME);
 
     RunBench("mshr_deadlock_bench", [this] {
@@ -219,7 +263,291 @@ class CacheModuleHazardTestRunner : public CacheModuleTestRunnerBase {
       TestYoungerRefillCannotEvictUnreplayedLine();
     });
 
+    RunBench("same_line_bypass_overlap", [this] {
+      TestSameLineBypassOverlap();
+    });
+    RunBench("packet_pool_overlap_bench", [this] {
+      TestOverlapBurstDoesNotGrowPacketPool();
+    });
+    RunBench("cached_same_address_bench", [this] {
+      TestCachedSameAddressOrderDuringMiss();
+    });
+
     sc_core::sc_stop();
+  }
+
+  // Overlap keeps more same-line bypass packets live at once. The packet pool
+  // must already hold them, so accepting requests does not allocate.
+  void TestOverlapBurstDoesNotGrowPacketPool() {
+    auto &bench = packet_pool_overlap_bench_;
+    CacheModuleTester view(bench.cache_);
+    const size_t pool_size = view.PacketPoolSize();
+    const size_t request_begin = bench.memory_.request_count();
+    const size_t response_begin = bench.core_.response_count();
+    constexpr size_t kRequests = 16;
+    // Response slots (MSHR entries plus pipeline queue size) cap the
+    // requests in flight; hold all of them.
+    constexpr size_t kHeldRequests = 8;
+    for (size_t i = 0; i < kRequests; ++i) {
+      bench.core_.SendRead(0x1000 + (i % 4) * 4, 4);
+    }
+    Expect(bench.WaitForMemoryRequests(request_begin + kHeldRequests, 64),
+           "same-line bypass reads overlap up to the response slots");
+    for (size_t cycle = 0; cycle < 16; ++cycle) bench.AdvanceCycle();
+    for (size_t i = 0; i < kRequests; ++i) {
+      if (!bench.WaitForMemoryRequests(request_begin + i + 1, 64)) break;
+      bench.memory_.RespondAt(request_begin + i, Sequence(4, 0x20));
+    }
+    Expect(bench.WaitForCoreResponses(response_begin + kRequests, 128),
+           "every overlapped bypass read completes");
+    Expect(view.PacketPoolSize() == pool_size,
+           "an overlap burst does not grow the packet pool");
+  }
+
+  // L1 same-line bypass overlap relies on the next cache keeping requests to
+  // one address in arrival order. The ilha L2 serves the runtime region on its
+  // cached path, so check that path while the line misses.
+  void TestCachedSameAddressOrderDuringMiss() {
+    auto &bench = cached_same_address_bench_;
+    const auto old_line = Sequence(16, 0x10);
+    const auto first_data = Sequence(4, 0x40);
+    const auto second_data = Sequence(4, 0x80);
+
+    // Send the second request while the first one's refill is outstanding,
+    // then return the refill. Each case uses its own set, so no case evicts
+    // another case's dirty line.
+    auto issue_pair = [&](uint64_t address, bool first_is_write,
+                          bool second_is_write, std::string_view message) {
+      const size_t request_begin = bench.memory_.request_count();
+      const size_t response_begin = bench.core_.response_count();
+      auto send = [&](bool is_write, const std::vector<uint8_t> &data) {
+        return is_write ? bench.core_.SendWrite(address, data)
+                        : bench.core_.SendRead(address, 4);
+      };
+      auto *first = send(first_is_write, first_data);
+      const bool missed = bench.WaitForMemoryRequests(request_begin + 1, 32);
+      auto *second = send(second_is_write, second_data);
+      for (size_t cycle = 0; cycle < 8; ++cycle) bench.AdvanceCycle();
+      if (missed) bench.memory_.RespondAt(request_begin, old_line);
+      Expect(missed && bench.WaitForCoreResponses(response_begin + 2, 64) &&
+                 bench.core_.HasResponse(first) &&
+                 bench.core_.HasResponse(second),
+             message);
+      return std::pair{first, second};
+    };
+    auto read_back = [&](uint64_t address) {
+      const size_t response_begin = bench.core_.response_count();
+      auto *read = bench.core_.SendRead(address, 4);
+      bench.WaitForCoreResponses(response_begin + 1, 32);
+      return bench.core_.HasResponse(read) ? PayloadData(read)
+                                           : std::vector<uint8_t>{};
+    };
+
+    {
+      auto [read, write] = issue_pair(0x04, false, true, "read then write");
+      Expect(PayloadData(read) == Slice(old_line, 4, 4),
+             "a read returns the value from before a younger same-address "
+             "write");
+      Expect(read_back(0x04) == second_data,
+             "the younger write is applied after the read");
+    }
+    {
+      auto [write, read] = issue_pair(0x14, true, false, "write then read");
+      Expect(PayloadData(read) == first_data,
+             "a read returns the value of an older same-address write");
+    }
+    {
+      issue_pair(0x24, true, true, "write then write");
+      Expect(read_back(0x24) == second_data,
+             "same-address writes apply in arrival order");
+    }
+  }
+
+  void TestSameLineBypassOverlap() {
+    const auto first_data = Sequence(4, 0x20);
+    const auto second_data = Sequence(4, 0x60);
+    const auto operand = U32Bytes(1);
+
+    // Give the cache time to issue a request it should be holding back, then
+    // check that the memory side has seen only the expected requests.
+    auto expect_held = [&](CacheBench &bench, size_t expected_requests,
+                           std::string_view message) {
+      for (size_t i = 0; i < 16; ++i) bench.AdvanceCycle();
+      Expect(bench.memory_.request_count() == expected_requests, message);
+    };
+
+    // Respond to the first request before waiting for the second, so this
+    // drain also works while same-line bypass requests are serialized. Write
+    // payloads already hold their data and ignore the response data.
+    auto drain = [&](CacheBench &bench, size_t begin, size_t responses,
+                     tlm::tlm_generic_payload *first,
+                     tlm::tlm_generic_payload *second,
+                     std::string_view message) {
+      if (bench.memory_.request_count() <= begin) {
+        Expect(false, message);
+        return;
+      }
+      bench.memory_.RespondAt(begin, first_data);
+      if (!bench.WaitForMemoryRequests(begin + 2, 64)) {
+        Expect(false, message);
+        return;
+      }
+      bench.memory_.RespondAt(begin + 1, second_data);
+      Expect(bench.WaitForCoreResponses(responses + 2, 64) &&
+                 bench.core_.HasResponse(first) &&
+                 bench.core_.HasResponse(second) &&
+                 PayloadData(first) == first_data &&
+                 PayloadData(second) == second_data,
+             message);
+    };
+
+    // Two same-line non-atomic bypass requests overlap and reach memory in
+    // issue order; each read gets its own response data.
+    auto expect_overlap = [&](bool first_is_write, bool second_is_write,
+                              std::string_view message) {
+      auto &bench = same_line_bypass_overlap_on_bench_;
+      const size_t begin = bench.memory_.request_count();
+      const size_t responses = bench.core_.response_count();
+      auto send = [&](bool is_write, uint64_t address,
+                      const std::vector<uint8_t> &data) {
+        return is_write ? bench.core_.SendWrite(address, data)
+                        : bench.core_.SendRead(address, 4);
+      };
+      auto expect_request = [&](size_t index, bool is_write, uint64_t address,
+                                const std::vector<uint8_t> &data) {
+        if (is_write) {
+          ExpectWriteRequest(bench, index, address, data, message);
+        } else {
+          ExpectReadRequest(bench, index, address, 4, message);
+        }
+      };
+      auto *first = send(first_is_write, 0x1000, first_data);
+      auto *second = send(second_is_write, 0x1004, second_data);
+      const bool overlapped = bench.WaitForMemoryRequests(begin + 2, 32);
+      Expect(overlapped, message);
+      if (overlapped) {
+        expect_request(begin, first_is_write, 0x1000, first_data);
+        expect_request(begin + 1, second_is_write, 0x1004, second_data);
+      }
+      // Drain a serialized second request too, so later cases start clean.
+      drain(bench, begin, responses, first, second, message);
+    };
+
+    expect_overlap(false, false, "same-line bypass read overlaps a read");
+    expect_overlap(true, false, "same-line bypass read overlaps a write");
+    expect_overlap(false, true, "same-line bypass write overlaps a read");
+    expect_overlap(true, true, "same-line bypass write overlaps a write");
+
+    {
+      auto &bench = same_line_bypass_overlap_off_bench_;
+      const size_t begin = bench.memory_.request_count();
+      const size_t responses = bench.core_.response_count();
+      auto *first = bench.core_.SendRead(0x1000, 4);
+      auto *second = bench.core_.SendRead(0x1004, 4);
+      bench.WaitForMemoryRequests(begin + 1, 32);
+      expect_held(bench, begin + 1,
+                  "default keeps same-line bypass requests serialized");
+      drain(bench, begin, responses, first, second,
+            "default same-line bypass reads complete");
+    }
+
+    {
+      auto &bench = same_line_bypass_overlap_on_bench_;
+      const size_t begin = bench.memory_.request_count();
+      const size_t responses = bench.core_.response_count();
+      auto *first = bench.core_.SendRead(0x1000, 4);
+      auto *second = bench.core_.SendAtomic(0x1004, operand,
+                                            simtix::AtomicExtension::Op::kAdd);
+      bench.WaitForMemoryRequests(begin + 1, 32);
+      expect_held(bench, begin + 1,
+                  "a same-line bypass atomic waits for an older bypass read");
+      drain(bench, begin, responses, first, second,
+            "same-line bypass read and atomic complete");
+    }
+
+    {
+      auto &bench = same_line_bypass_overlap_on_bench_;
+      const size_t begin = bench.memory_.request_count();
+      const size_t responses = bench.core_.response_count();
+      auto *first = bench.core_.SendAtomic(0x1000, operand,
+                                           simtix::AtomicExtension::Op::kAdd);
+      auto *second = bench.core_.SendRead(0x1004, 4);
+      bench.WaitForMemoryRequests(begin + 1, 32);
+      expect_held(bench, begin + 1,
+                  "a same-line bypass read waits for an older bypass atomic");
+      drain(bench, begin, responses, first, second,
+            "the read issues after the older atomic completes");
+    }
+
+    // Hold the atomic response to check forwarding order; the memory mock
+    // does not execute the atomic operation.
+    {
+      auto &bench = same_line_bypass_overlap_on_bench_;
+      const size_t begin = bench.memory_.request_count();
+      const size_t responses = bench.core_.response_count();
+      auto *atomic = bench.core_.SendAtomic(0x1000, operand,
+                                            simtix::AtomicExtension::Op::kAdd);
+      const bool issued = bench.WaitForMemoryRequests(begin + 1, 32);
+      Expect(issued, "the older bypass atomic reaches memory");
+      if (!issued) return;
+      Expect(bench.memory_.RequestHasAtomicExtension(begin),
+             "the older request retains its atomic metadata");
+      auto *write = bench.core_.SendWrite(0x1000, second_data);
+      expect_held(bench, begin + 1,
+                  "a same-address bypass write waits for an older atomic");
+      drain(bench, begin, responses, atomic, write,
+            "the write completes after the older atomic is released");
+      ExpectWriteRequest(bench, begin + 1, 0x1000, second_data,
+                         "the released bypass write preserves its request");
+    }
+
+    // Both completion orders matter: an atomic must wait even when the only
+    // remaining older same-line request is a write.
+    for (bool read_completes_first : {false, true}) {
+      auto &bench = same_line_bypass_overlap_on_bench_;
+      const size_t begin = bench.memory_.request_count();
+      const size_t responses = bench.core_.response_count();
+      auto *read = bench.core_.SendRead(0x1000, 4);
+      auto *write = bench.core_.SendWrite(0x1004, second_data);
+      if (!bench.WaitForMemoryRequests(begin + 2, 32)) {
+        Expect(false, "the read and write issue before the atomic");
+        return;
+      }
+      auto *atomic = bench.core_.SendAtomic(0x1008, operand,
+                                            simtix::AtomicExtension::Op::kAdd);
+      expect_held(
+          bench, begin + 2,
+          "a same-line bypass atomic waits for the older read and write");
+      if (read_completes_first) {
+        bench.memory_.RespondAt(begin, first_data);
+      } else {
+        bench.memory_.RespondAt(begin + 1);
+      }
+      Expect(bench.WaitForCoreResponses(responses + 1, 64),
+             "one of the older bypass requests completes");
+      Expect(bench.core_.HasResponse(read_completes_first ? read : write),
+             "the selected older bypass request has responded");
+      expect_held(
+          bench, begin + 2,
+          read_completes_first
+              ? "the atomic waits for the remaining same-line bypass write"
+              : "the atomic waits for the remaining same-line bypass read");
+      if (read_completes_first) {
+        bench.memory_.RespondAt(begin + 1);
+      } else {
+        bench.memory_.RespondAt(begin, first_data);
+      }
+      const bool issued = bench.WaitForMemoryRequests(begin + 3, 64);
+      Expect(issued, "the atomic issues after both older requests complete");
+      if (!issued) return;
+      bench.memory_.RespondAt(begin + 2, U32Bytes(7));
+      Expect(bench.WaitForCoreResponses(responses + 3, 64) &&
+                 bench.core_.HasResponse(read) &&
+                 bench.core_.HasResponse(write) &&
+                 bench.core_.HasResponse(atomic) &&
+                 PayloadData(read) == first_data,
+             "the read, write and atomic all complete");
+    }
   }
 
   void TestMshrFullPipelineRefillDeadlock() {
@@ -1436,6 +1764,10 @@ class CacheModuleHazardTestRunner : public CacheModuleTestRunnerBase {
   CacheBench write_hazard_wt_wna_bench_;
   CacheBench write_hazard_wb_wna_bench_;
   CacheBench wna_stalled_hazard_bench_;
+  CacheBench same_line_bypass_overlap_on_bench_;
+  CacheBench packet_pool_overlap_bench_;
+  CacheBench cached_same_address_bench_;
+  CacheBench same_line_bypass_overlap_off_bench_;
   CacheBench dirty_victim_stalled_hazard_bench_;
   CacheBench wna_pending_refill_wt_bench_;
   CacheBench wna_pending_refill_wb_bench_;

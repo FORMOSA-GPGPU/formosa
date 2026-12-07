@@ -526,7 +526,12 @@ local config = {
         "lv.bindings.systemc",
         "ilha.platform",
       },
-      selectors = { "lv/simtix/cache/**", "simtix-cache-*/*" },
+      selectors = {
+        "lv/simtix/cache/**",
+        "simtix-cache-*/*",
+        -- Composed L1 D bypass ordering; registered with the ilha tests.
+        "lv/ilha/dcache_bypass_order",
+      },
     },
     ["simtix.utils.unit"] = {
       depends = {

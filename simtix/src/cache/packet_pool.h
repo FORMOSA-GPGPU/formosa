@@ -18,6 +18,15 @@ class PacketPool {
   PacketPool() = default;
 
   /**
+   * @brief Create a pool that already holds `initial_packets` packets.
+   *
+   * Acquire still grows the pool if more packets are live at once.
+   *
+   * @param initial_packets Packets allocated at construction.
+   */
+  explicit PacketPool(size_t initial_packets) : pool_(initial_packets) {}
+
+  /**
    * @brief Return a packet wrapper to the pool.
    *
    * @param packet Packet acquired from this pool.
@@ -26,6 +35,9 @@ class PacketPool {
     packet->Reset();
     pool_.Release(packet);
   }
+
+  // Number of packets the pool owns, free or acquired.
+  size_t size() const { return pool_.size(); }
 
   /**
    * @brief Acquire a packet that borrows a core-owned TLM payload.

@@ -10,7 +10,13 @@ end)
 
 target("lv", function()
   add_deps("ilha.test-bindings")
-  for _, name in ipairs({ "wg_init", "cache_controller", "sm_transactor", "command_trace" }) do
+  for _, name in ipairs({
+    "wg_init",
+    "cache_controller",
+    "sm_transactor",
+    "command_trace",
+    "dcache_bypass_order",
+  }) do
     add_tests("ilha/" .. name, {
       runargs = { path.join(os.scriptdir(), "unit", name .. ".lua") },
       rundir = os.scriptdir(),
