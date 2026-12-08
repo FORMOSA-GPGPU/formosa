@@ -33,6 +33,8 @@ function run(target, opt)
     path.join(perf and perf.out or path.join(config.builddir(), "testing-out"), opt.name)
   )
   os.mkdir(output)
+  -- A case without its own working directory runs in its output directory.
+  opt.rundir = opt.rundir or output
   local argv = {
     opt.qemu and path.join(os.projectdir(), "ilha/qemu.lua")
       or path.join(os.scriptdir(), "run_opencl.lua"),
@@ -78,7 +80,7 @@ function run(target, opt)
     for _, filename in ipairs(target:sourcefiles()) do
       table.insert(inputs, path.directory(path.absolute(filename)))
     end
-    inputs = #inputs > 0 and table.unique(inputs) or { opt.rundir or os.projectdir() }
+    inputs = #inputs > 0 and table.unique(inputs) or { opt.rundir }
     json.mark_as_array(inputs)
     json.savefile(path.join(output, "case.json"), {
       passed = passed,
@@ -88,7 +90,7 @@ function run(target, opt)
       config = opt.config or "",
       input_dirs = inputs,
       outputs = outputs,
-      rundir = opt.rundir or os.projectdir(),
+      rundir = opt.rundir,
       source_dir = os.projectdir(),
       build_dir = path.absolute(config.builddir()),
       sm = opt.sm,

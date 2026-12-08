@@ -108,9 +108,9 @@ int main(int argc, char **argv) {
   cl::Kernel oclprintf(program, "oclprintf");
   oclprintf.setArg(0, buf_A);
 
-  FILE *fp = fopen("printf.log", "w+");
+  FILE *fp = fopen("oclprintf.log", "w+");
   if (!fp) {
-    std::cerr << RED << "Failed to open printf.log" << RESET << std::endl;
+    std::cerr << RED << "Failed to open oclprintf.log" << RESET << std::endl;
     return -1;
   }
 
@@ -146,10 +146,10 @@ int main(int argc, char **argv) {
   close(saved_stdout);
 
   // Check the result
-  // Read the result from printf.log captured from stdout during kernel run.
+  // Read the result from oclprintf.log captured from stdout during kernel run.
   rewind(fp);
 
-  // Parse the printf.log line by line
+  // Parse the oclprintf.log line by line
   char line[256];
   int num_lines = 0;
   std::vector<int> A_check(ELEMENTS);
@@ -157,7 +157,7 @@ int main(int argc, char **argv) {
     int idx, val;
     // read the line
     if (sscanf(line, "A[%d] = %d", &idx, &val) != 2) {
-      std::cerr << RED << "Failed to parse printf.log" << RESET << std::endl;
+      std::cerr << RED << "Failed to parse oclprintf.log" << RESET << std::endl;
       fclose(fp);
       return -1;
     }
@@ -172,7 +172,7 @@ int main(int argc, char **argv) {
   }
 
   if (num_lines != ELEMENTS) {
-    std::cerr << RED << "Number of lines in printf.log is not equal to "
+    std::cerr << RED << "Number of lines in oclprintf.log is not equal to "
               << ELEMENTS << RESET << std::endl;
     fclose(fp);
     return -1;

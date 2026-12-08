@@ -113,7 +113,8 @@ end)
 -- Every program also runs in the guest, as qemu-opencl-<name>.
 local qemu = is_plat("linux") and is_arch("x86_64")
 
--- Cases and their native groups belong to their host executable.
+-- Cases and their native groups belong to their host executable. Each case
+-- runs in its own output directory (benchmark.lua).
 local function program(name, directory, cases, sources)
   target("opencl-" .. name, function()
     set_group("opencl/" .. directory:match("^[^/]+"))
@@ -136,7 +137,6 @@ local function program(name, directory, cases, sources)
           target:add("tests", (variant ~= "" and variant .. "/" or "") .. sm, {
             sm = sm,
             hostargs = hostargs,
-            rundir = os.projectdir(),
             run_timeout = case.run_timeout,
           })
         end
@@ -188,7 +188,13 @@ program(
   function(target)
     return {
       { "" },
-      { "spirv", path.join(target:dep("opencl.atomic-spirv"):autogendir(), "c11.spv") },
+      {
+        "spirv",
+        path.absolute(
+          path.join(target:dep("opencl.atomic-spirv"):autogendir(), "c11.spv"),
+          os.projectdir()
+        ),
+      },
     }
   end
 )
