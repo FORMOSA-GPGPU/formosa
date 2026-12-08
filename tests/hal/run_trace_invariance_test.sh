@@ -7,11 +7,13 @@
 set -euo pipefail
 
 # Tracing must not change simulated timing. Run one HAL workload against the
-# daemon twice, once with every system.trace switch on and command labels sent
-# and once with every switch off and no labels, then require the same end time
-# and identical statistics. In a Perfetto build, the fourth argument is the
-# hal-trace-slice-check binary, and the traced run's memory copies must be
-# slices named by the label.
+# daemon three times: with every system.trace switch on and command labels
+# sent, again with every statistic also sampled, and with every switch off and
+# no labels. Then require the same end time and identical
+# statistics, and report what sampling added to the wall time. In a Perfetto
+# build, the fourth argument is the hal-trace-slice-check binary, the traced
+# run's memory copies must be slices named by the label, and the sampled run
+# must have written counter tracks.
 
 DAEMON_EXEC=${1:?Daemon executable (lv) not provided}
 DAEMON_LUA=${2:?Daemon lua script (daemon.lua) not provided}
@@ -33,6 +35,20 @@ trap cleanup EXIT
 cat >"${WORK}/trace_on.lua" <<'EOF'
 return { trace = { commands = true, dma = true, cache_operations = true, wg_slots = true } }
 EOF
+cat >"${WORK}/trace_sampled.lua" <<'EOF'
+return {
+  trace = {
+    commands = true,
+    dma = true,
+    cache_operations = true,
+    wg_slots = true,
+    stats = {
+      period_cycles = 100,
+      select = { "**" },
+    },
+  },
+}
+EOF
 cat >"${WORK}/trace_off.lua" <<'EOF'
 return { trace = { commands = false, dma = false, cache_operations = false, wg_slots = false } }
 EOF
@@ -40,6 +56,7 @@ EOF
 run() {
   local dir=$1 system_config=$2 label=$3
   mkdir -p "${dir}"
+  local start=${EPOCHREALTIME}
   export AGENT_SOCKET_PATH="${dir}/agent.sock"
   # The test reaches this daemon over lv, whatever backend the caller names.
   export FORMOSA_REAL=lv
@@ -69,27 +86,31 @@ run() {
     echo "Error: the daemon wrote no statistics"
     exit 1
   fi
+  awk -v start="${start}" -v end="${EPOCHREALTIME}" \
+    'BEGIN { printf "%.1f\n", end - start }' >"${dir}/wall_seconds"
 }
 
 run "${WORK}/traced" "${WORK}/trace_on.lua" "${LABEL}"
+run "${WORK}/sampled" "${WORK}/trace_sampled.lua" "${LABEL}"
 run "${WORK}/untraced" "${WORK}/trace_off.lua" ""
 
 # Event counters alone miss a uniform delay, so compare when each run ended.
 stop_time() {
   sed -n 's/.*\[ *\([0-9]*\) ns\].*Simulation stops.*/\1/p' "$1/daemon.log" | tail -n 1
 }
-TRACED_END=$(stop_time "${WORK}/traced")
 UNTRACED_END=$(stop_time "${WORK}/untraced")
-if [ -z "${TRACED_END}" ] || [ "${TRACED_END}" != "${UNTRACED_END}" ]; then
-  echo "Error: simulation ended at ${TRACED_END:-?} ns traced, ${UNTRACED_END:-?} ns untraced"
-  exit 1
-fi
-
-if ! cmp -s "${WORK}/traced/stats.toml" "${WORK}/untraced/stats.toml"; then
-  diff -u "${WORK}/untraced/stats.toml" "${WORK}/traced/stats.toml" || true
-  echo "Error: tracing changed the simulation statistics"
-  exit 1
-fi
+for run in traced sampled; do
+  END=$(stop_time "${WORK}/${run}")
+  if [ -z "${END}" ] || [ "${END}" != "${UNTRACED_END}" ]; then
+    echo "Error: simulation ended at ${END:-?} ns ${run}, ${UNTRACED_END:-?} ns untraced"
+    exit 1
+  fi
+  if ! cmp -s "${WORK}/${run}/stats.toml" "${WORK}/untraced/stats.toml"; then
+    diff -u "${WORK}/untraced/stats.toml" "${WORK}/${run}/stats.toml" || true
+    echo "Error: the ${run} run changed the simulation statistics"
+    exit 1
+  fi
+done
 
 if [ -n "${TRACE_CHECK}" ]; then
   if [ ! -s "${WORK}/traced/daemon.pftrace" ]; then
@@ -100,5 +121,13 @@ if [ -n "${TRACE_CHECK}" ]; then
     echo "Error: the traced run did not name its memory copies with the HAL label"
     exit 1
   fi
+  # The sampled run's trace names a counter track after a sampled formula.
+  if ! grep -a -q "hit_rate" "${WORK}/sampled/daemon.pftrace"; then
+    echo "Error: the sampled run of a Perfetto build wrote no statistics counter tracks"
+    exit 1
+  fi
 fi
-echo "Tracing kept the statistics and the end time (${TRACED_END} ns) identical"
+echo "Tracing kept the statistics and the end time (${UNTRACED_END} ns) identical"
+echo "Wall time: $(cat "${WORK}/traced/wall_seconds") s traced," \
+  "$(cat "${WORK}/sampled/wall_seconds") s also sampled," \
+  "$(cat "${WORK}/untraced/wall_seconds") s untraced"

@@ -7,6 +7,8 @@
 -- native `simtix.BankedAtomicMemory` module without depending on it, letting
 -- the banking topology be assembled entirely from the two exposed bindings.
 
+local BankTotals = require("simtix.bank_totals")
+
 ---@class simtix.banked_memory.param
 ---@field size integer            Total memory size in bytes
 ---@field num_banks integer       Number of interleaved banks
@@ -89,6 +91,13 @@ function BankedMemory.new(name, param)
     self._router.to = bank.port
     self.stats:add_sub_group(bank.stats)
   end
+  -- The whole memory's traffic, as the banks count it.
+  BankTotals.add(self.stats, self._banks, {
+    { "total_reads", "Total number of reads; a successful atomic is also a write" },
+    { "total_writes", "Total number of writes; a successful atomic is also a read" },
+    { "total_requests", "Total number of reads and writes; a successful atomic counts twice" },
+    { "fifo_full_events", "Number of FIFO full events" },
+  })
 
   return self
 end

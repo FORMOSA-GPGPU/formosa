@@ -9,6 +9,8 @@
 -- `ilha.CacheController`, which broadcasts one decoded command to every bank
 -- and waits for all completions.
 
+local BankTotals = require("simtix.bank_totals")
+
 -- BankedCache-only keys, plus Cache size aliases that would fight per-bank
 -- `cache_size_bytes`. `set_index_shift` is derived from `num_banks`.
 local COMPOSITION_KEYS = {
@@ -70,15 +72,7 @@ local function add_aggregate_stats(group, banks)
     { "total_evictions", "Total number of cache lines evicted" },
     { "total_requests", "Total number of requests" },
   }
-  local totals = {}
-  for _, counter in ipairs(counters) do
-    local name, description = counter[1], counter[2]
-    local total = banks[1].stats:get(name)
-    for i = 2, #banks do
-      total = total + banks[i].stats:get(name)
-    end
-    totals[name] = group:add_integer_formula(name, description, total)
-  end
+  local totals = BankTotals.add(group, banks, counters)
 
   group:add_real_formula(
     "hit_rate",

@@ -187,4 +187,32 @@ local consumer = stats.Group("real_consumer")
 consumer:add_real_formula("count", "Retained real source", retained_real + 1)
 assert(tonumber(value_text(consumer, "real_consumer.count")) == 1.5)
 
+-- A selection keeps its formulas with the statistics they read, and two
+-- captures of it subtract.
+assert(not retained_group:select({ "**" }, { "temporary.**" }):capture():dump_toml():find("count"))
+local picked = retained_group:select({ "**.count" })
+local before = picked:capture()
+request({ addr = 4, size = 4 })
+local delta = picked:capture() - before
+assert(value_text(before, "retained_group.temporary.count") == "1")
+-- The formula has a constant of 1, even when evaluated on the interval.
+assert(value_text(delta, "retained_group.temporary.count") == "2")
+assert(delta:sub_group("temporary"):get("count") ~= nil)
+
+-- A sampler checks its configuration, and needs a sink before it starts.
+local function sampler(config)
+  local sampler = stats.Sampler(retained_group, clock, config)
+  sampler:add_sink(trace.CounterSink())
+  return sampler
+end
+assert(not pcall(sampler, { period_cycles = 0.5, select = { "count" } }))
+assert(not pcall(sampler, { period_cycles = 1, select = { "count", 7 } }))
+assert(not pcall(sampler, { period_cycles = 1, select = { "**" }, exclude = { [2] = "*" } }))
+local sinkless = stats.Sampler(retained_group, clock, { period_cycles = 1, select = { "**" } })
+assert(not pcall(function() sinkless:start() end), "started without a sink")
+sinkless:add_sink(trace.CounterSink())
+sinkless:start()
+assert(not pcall(function() sinkless:add_sink(trace.CounterSink()) end), "added a sink after start")
+sinkless:stop()
+
 print("Pass!")

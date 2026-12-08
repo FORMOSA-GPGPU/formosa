@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <liblv/log.h>
+#include <liblv/time.h>
 #include <pthread.h>
 #include <quill/Backend.h>
 #include <quill/Frontend.h>
@@ -235,13 +236,7 @@ Logger *raw_logger() {
 uint64_t sim_now_ns() {
   // sc_time_stamp() is valid on the SC kernel thread and returns SC_ZERO_TIME
   // before sc_start. Captured at log time (frontend), formatted on the backend.
-  // Integer math throughout: value() returns ticks in the kernel's base time
-  // resolution (typically 1 ps); dividing by ticks-per-ns yields exact ns with
-  // no float rounding and no 2^53-ns precision ceiling. The divisor is a
-  // resolution-dependent constant the compiler can hoist.
-  static const sc_dt::uint64 ticks_per_ns =
-      sc_core::sc_time(1, sc_core::SC_NS).value();
-  return sc_core::sc_time_stamp().value() / ticks_per_ns;
+  return whole_ns(sc_core::sc_time_stamp());
 }
 
 }  // namespace detail

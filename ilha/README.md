@@ -209,6 +209,30 @@ the pipelined SM, `system.trace.cache_operations` sets `controller_pftrace` for
 the D-cache composite. The system-level classification switches above and the
 `lv-enable-perfetto` build option remain separate.
 
+## Sample statistics over time
+
+Pass `--system-config configs/stats/sampling.lua` for IPC, stall, memory and cache tracks
+every 1000 system clock cycles. A custom override can select other tracks.
+
+```lua
+return { trace = { stats = {
+  period_cycles = 200,
+  select = { "SM*.**.ipc", "L2Cache.total_misses" },
+  exclude = { "SM1.**" },
+} } }
+```
+
+Paths start below `System`. Wildcards match within a name. A `**` segment spans zero or more
+levels. Optional `exclude` patterns hide matching outputs. Arrays are selected as a unit.
+Perfetto shows one track per selected scalar or array element under `Statistics`, with one level
+per stats group, such as `Statistics → SM0 → PipelinedCore → ipc`. Tracks follow the order of
+the `select` patterns.
+
+Sampling starts after reset. Each value is plotted at its interval start. Counters report
+changes and formulas use those changes (IPC is retired instructions divided by active cycles).
+Formula tracks show the expression. Undefined ratios and intervals crossing a reset give NaN.
+An interval excludes its end, except the last includes activity through stop. Set `trace.stats = false` to disable sampling.
+
 ## Keep software and hardware consistent
 
 [`lua/addr_map.lua`](lua/addr_map.lua) owns the fixed platform address map and

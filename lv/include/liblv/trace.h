@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <liblv/time.h>
 #include <systemc.h>
 
 #include <initializer_list>
@@ -60,6 +61,9 @@ class Track {
   bool is_counter_;
   uint64_t uuid_;
   friend Track CreateSubTrackWithName(std::string_view, std::string_view, bool);
+  friend Track CreateTrack(std::string_view);
+  friend Track CreateSubTrack(const Track &, std::string_view, bool,
+                              std::string_view);
 };
 
 using TraceArgType = std::variant<std::string, uint64_t, int64_t, double, bool>;
@@ -112,6 +116,21 @@ Track CreateSubTrackWithName(std::string_view parent_name,
 
 Track NewModuleTrackImpl(sc_module *mod, std::string_view name, bool counter);
 
+/**
+ * @brief Creates a top-level track that holds other tracks. Unlike a module's
+ * track, it is not shared by name, and it shows the tracks created under it in
+ * the order they were created.
+ */
+Track CreateTrack(std::string_view name);
+
+/**
+ * @brief Creates a track under @p parent: a counter track, or a track that
+ * holds further tracks and shows them in the order they were created.
+ * @param description Shown with the track, if not empty.
+ */
+Track CreateSubTrack(const Track &parent, std::string_view name, bool counter,
+                     std::string_view description = {});
+
 void TraceBeginImpl(const Track &track, std::string_view category,
                     std::string_view name, uint64_t timestamp,
                     std::initializer_list<TraceArg>);
@@ -139,7 +158,7 @@ void Finish();
 }  // namespace trace
 }  // namespace lv
 
-#define SC_TIMESTAMP_NS (sc_time_stamp().value() / sc_time(1, SC_NS).value())
+#define SC_TIMESTAMP_NS (::lv::whole_ns(sc_time_stamp()))
 
 #define LV_NEW_MODULE_TRACK(name) \
   lv::trace::NewModuleTrackImpl(this, name, false)

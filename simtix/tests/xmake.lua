@@ -162,6 +162,7 @@ target("lv", function()
   end
   case("cache/banked", "cache/banked_cache.lua")
   case("cache/banked_mmio", "cache/banked_cache_mmio.lua")
+  case("mem/banked", "mem/banked_memory.lua")
   for _, name in ipairs({ "write", "random" }) do
     for _, repl in ipairs(name == "write" and { "fifo", "lru" } or { "fifo", "lru", "random" }) do
       for _, hit in ipairs({ "WriteBack", "WriteThrough" }) do

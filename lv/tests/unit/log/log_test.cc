@@ -14,12 +14,16 @@
 // (rather than grepping async stdout) sidesteps the backend-thread/stdout race
 // and gives a deterministic, ordered transcript to assert against.
 //
+// With the argument "coarse", every check runs at a 10 ns time resolution, at
+// which a tick is coarser than the ns that a log line shows.
+//
 // Level awareness: statements below QUILL_COMPILE_ACTIVE_LOG_LEVEL are removed
 // at compile time, so each presence check is guarded by the same threshold --
 // the test stays correct at any -DLV_LOG_LEVEL. Error/Critical/Println are
 // always present.
 
 #include <liblv/log.h>
+#include <liblv/time.h>
 #include <systemc.h>
 
 #include <cstdlib>
@@ -89,7 +93,9 @@ int sc_main(int, char*[]) {
   return 0;
 }
 
-int main() {
+int main(int argc, char* argv[]) {
+  const bool coarse = argc > 1 && std::string(argv[1]) == "coarse";
+
   const std::string path =
       (std::filesystem::temp_directory_path() /
        ("lv_log_test_" + std::to_string(::getpid()) + ".log"))
@@ -101,6 +107,9 @@ int main() {
   cfg.color = false;
   cfg.file = path;
   lv::log::init(cfg);
+  // The logger reports SystemC's warning that the new resolution changes the
+  // default time unit. SystemC reports it at time zero, before the change.
+  if (coarse) sc_core::sc_set_time_resolution(10, sc_core::SC_NS);
 
   // --- leveled: function shims (eager fmt::format) ---
   lv::Trace("LOGT_TRACE_SHIM {}", 1);
@@ -142,7 +151,8 @@ int main() {
   // no registered processes returns immediately at t=0). Use Error so the check
   // is independent of the compile-time level (Error is kept unless built at
   // CRITICAL).
-  sc_core::sc_clock clk("clk", sc_core::sc_time(10, sc_core::SC_NS));
+  // 20 ns, so that each half of a cycle has a tick at a 10 ns resolution.
+  sc_core::sc_clock clk("clk", sc_core::sc_time(20, sc_core::SC_NS));
   sc_core::sc_start(sc_core::sc_time(120, sc_core::SC_NS));
   lv::Error("LOGT_SIMTIME marker");
 
@@ -183,6 +193,11 @@ int main() {
   // Sim time advanced to 120 ns and was injected into the message.
   CHECK(line_with(lines, "LOGT_SIMTIME").find("120 ns]") != std::string::npos,
         "sim time 120 ns injected into leveled message");
+  // A time between two ns truncates to the earlier.
+  if (!coarse) {
+    CHECK(lv::whole_ns(sc_core::sc_time(2.5, sc_core::SC_NS)) == 2,
+          "sub-ns time truncates to whole ns");
+  }
 
   // --- FileTracer: per-instance file writer, exercised end-to-end ---
   // Construct, drive both the LV_FTRACER_PRINTLN macro and the println()

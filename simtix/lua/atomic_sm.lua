@@ -130,7 +130,7 @@ function AtomicSM.new(name, options)
   )
   self._wg_init.warp_ctrl_target = self._core.warp_ctrl
 
-  self.stats = stats.Group("AtomicSM" .. id)
+  self.stats = stats.Group(name)
   self.stats:add_sub_group(self._core.stats)
   self.stats:add_sub_group(self._l1cache.stats)
 

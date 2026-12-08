@@ -44,6 +44,7 @@
 ---@field protected _scratch simple.Memory
 ---@field protected _scratch_watcher dbg.AccessWatcher|nil
 ---@field protected _command_trace ilha.command_trace|nil
+---@field protected _sampler stats.Sampler|nil
 ---@field protected _fab_agent simple.XBar
 ---@field protected _aligner simple.BlockAligner
 ---@field protected _l2cache simtix.Cache
@@ -400,6 +401,12 @@ function System.new(name, config, opts)
   for _, sm in ipairs(self._sm) do
     self.stats:add_sub_group(sm.stats)
   end
+  self.stats:add_sub_group(self._l2cache.stats)
+
+  if system.trace.stats then
+    self._sampler = stats.Sampler(self.stats, self._clock, system.trace.stats)
+    self._sampler:add_sink(trace.CounterSink())
+  end
 
   return self
 end
@@ -408,6 +415,8 @@ function System:_initialize()
   self._rst_n:write(false)
   sc.start(5 * self._period)
   self._rst_n:write(true)
+  -- Sampling leaves out the reset cycles.
+  if self._sampler then self._sampler:start() end
   self._host:start()
 end
 

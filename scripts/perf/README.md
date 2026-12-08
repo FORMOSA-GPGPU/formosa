@@ -59,7 +59,7 @@ xmake perf collect -i outputs/perf/base -o outputs/perf/base/result.json
 xmake perf compare outputs/perf/base/result.json outputs/perf/gto/result.json \
   -o outputs/perf/comparison
 xmake perf compare outputs/perf/base/result.json outputs/perf/gto/result.json \
-  -o outputs/perf/cache --metric=System.PipelinedSM0.DCache.bank0.primary_misses
+  -o outputs/perf/cache --metric=System.SM0.DCache.bank0.primary_misses
 ```
 
 The comparator owns `DEFAULT_PLOT_METRICS`: `active_cycles`, `ipc`, `total_instret`.
@@ -72,7 +72,9 @@ are omitted from plots. Missing/nonnumeric metrics and incompatible case sets,
 benchmark inputs or configurations are rejected. Recollection reads only the saved
 run's recorded cases, so nested output directories remain separate runs. Zero-to-zero is 0%; zero-to-nonzero has no
 percentage delta. The new full native test names require regenerating older CI
-baselines. Historical flat stats plus their schema-2 records can still be collected.
+baselines. Historical flat stats plus their schema-2 records can still be collected
+when their SM groups carry the SM module name (`System.SM0`); stats with other SM
+group names lack the collector's metric paths and must be regenerated.
 Local collection records HEAD; set `CI_COMMIT_SHA` to the original revision when
 recollecting historical stats.
 

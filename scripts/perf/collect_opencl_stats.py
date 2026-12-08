@@ -15,13 +15,13 @@ import sys
 
 
 METRICS = {
-    "active_cycles": "System.PipelinedSM0.PipelinedCore.active_cycles",
-    "ipc": "System.PipelinedSM0.PipelinedCore.ipc",
-    "total_instret": "System.PipelinedSM0.PipelinedCore.total_instret",
-    "dcache_hit_rate": "System.PipelinedSM0.DCache.hit_rate",
-    "dcache_total_misses": "System.PipelinedSM0.DCache.total_misses",
-    "icache_hit_rate": "System.PipelinedSM0.ICache.hit_rate",
-    "icache_total_misses": "System.PipelinedSM0.ICache.total_misses",
+    "active_cycles": "System.SM0.PipelinedCore.active_cycles",
+    "ipc": "System.SM0.PipelinedCore.ipc",
+    "total_instret": "System.SM0.PipelinedCore.total_instret",
+    "dcache_hit_rate": "System.SM0.DCache.hit_rate",
+    "dcache_total_misses": "System.SM0.DCache.total_misses",
+    "icache_hit_rate": "System.SM0.ICache.hit_rate",
+    "icache_total_misses": "System.SM0.ICache.total_misses",
 }
 
 

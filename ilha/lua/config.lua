@@ -44,6 +44,9 @@ local SystemConfig = {
     -- Each work group's stay in a resident slot of an SM, and each run of time
     -- in which an SM's core has an active warp.
     wg_slots = true,
+    -- Interval counter tracks. false also disables sampling from an earlier override.
+    ---@type false|stats.Sampler.Param
+    stats = false,
   },
 }
 -- Each primary miss reserves a victim slot, so fewer slots cap MSHR use.
@@ -99,6 +102,9 @@ local function is_array(value)
   return true
 end
 
+-- A table replacing a scalar has no nested defaults to check against during merge.
+local introduced = setmetatable({}, { __mode = "k" })
+
 local function merge(target, overrides, path, allow_new)
   for key, value in pairs(overrides) do
     local current = rawget(target, key)
@@ -109,9 +115,10 @@ local function merge(target, overrides, path, allow_new)
       and not is_array(current)
       and not is_array(value)
     then
-      merge(current, value, path .. key .. ".", allow_new)
+      merge(current, value, path .. key .. ".", allow_new or introduced[current])
     else
       target[key] = copy(value)
+      if type(value) == "table" and type(current) ~= "table" then introduced[target[key]] = true end
     end
   end
 end
@@ -173,7 +180,14 @@ function SystemConfig:validate()
   )
   assert(self.threads_per_warp > 0 and self.warps_per_core > 0)
   for name, enabled in pairs(self.trace) do
-    assert(type(enabled) == "boolean", "system.trace." .. name .. " must be a boolean")
+    if name ~= "stats" then
+      assert(type(enabled) == "boolean", "system.trace." .. name .. " must be a boolean")
+    end
+  end
+  local sampling = self.trace.stats
+  if sampling ~= false then
+    assert(type(sampling) == "table", "system.trace.stats must be false or a table")
+    stats.Sampler.validate(sampling)
   end
   local group_size = self:effective_stack_remap_group_size()
   assert(is_power_of_two(group_size), "system.stack_remap_group_size must be a power of two")

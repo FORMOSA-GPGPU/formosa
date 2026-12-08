@@ -66,9 +66,13 @@ class AtomicMemory : public sc_module {
 
     explicit Stats(const char *name)
         : Group(name),
-          LV_STAT(total_reads, "Total number of read requests"),
-          LV_STAT(total_writes, "Total number of write requests"),
-          LV_STAT(total_requests, "Total number of requests"),
+          LV_STAT(total_reads,
+                  "Total number of reads; a successful atomic is also a write"),
+          LV_STAT(total_writes,
+                  "Total number of writes; a successful atomic is also a read"),
+          LV_STAT(total_requests,
+                  "Total number of reads and writes; a successful atomic "
+                  "counts twice"),
           LV_STAT(fifo_full_events, "Number of FIFO full events") {
       total_requests = total_reads + total_writes;
     }

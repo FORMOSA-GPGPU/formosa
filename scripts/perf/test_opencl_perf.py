@@ -52,9 +52,9 @@ if args[-2] == "timeout":
 if args[-2] == "fail": sys.exit(7)
 pathlib.Path("result.txt").write_text(str(time.time_ns()))
 if args[-2] != "no-stats":
-    stats.write_text("[System.PipelinedSM0.PipelinedCore]\\nactive_cycles = 123\\nipc = 1.5\\ntotal_instret = 184\\navg_instr_shared = 2.0\\n")
+    stats.write_text("[System.SM0.PipelinedCore]\\nactive_cycles = 123\\nipc = 1.5\\ntotal_instret = 184\\navg_instr_shared = 2.0\\n")
     stats.write_text(stats.read_text() + "[Custom]\\nscalar = -2\\nzero = 0\\nflag = true\\ntext = 'ignore'\\n[Custom.counter]\\ndesc = 'custom metric'\\nval = 42\\n['custom/path']\\nvalue = 7\\n")
-    if args[-2] == "zero": stats.write_text("[System.PipelinedSM0.PipelinedCore]\\nactive_cycles = 0\\nipc = nan\\ntotal_instret = 0\\navg_instr_shared = nan\\n")
+    if args[-2] == "zero": stats.write_text("[System.SM0.PipelinedCore]\\nactive_cycles = 0\\nipc = nan\\ntotal_instret = 0\\navg_instr_shared = nan\\n")
     if args[-2] == "empty-metrics": stats.write_text("[Unrelated]\\ncounter = 1\\n")
 """
         )
@@ -291,7 +291,7 @@ if args[-2] != "no-stats":
         invoke("compare", zero, zero, "-o", comparison)
         assert "N/A" in (comparison / "comparison.md").read_text()
         # A defined-but-undefined ratio must not erase the numeric metric path.
-        metric = "System.PipelinedSM0.PipelinedCore.avg_instr_shared"
+        metric = "System.SM0.PipelinedCore.avg_instr_shared"
         run()
         mixed = root / "mixed.json"
         mixed.write_text((out / "result.json").read_text())

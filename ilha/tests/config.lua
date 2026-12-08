@@ -64,6 +64,14 @@ assert(alloc_base % addr.global_alloc_align == 0)
 assert(alloc_base >= stacks_end and alloc_base < stacks_end + addr.global_alloc_align)
 overridden:validate()
 
+Config:override({ system = { trace = { stats = { select = { "SM*.PipelinedCore.ipc" } } } } })
+Config:override({ system = { trace = { stats = { period_cycles = 1000 } } } })
+Config:validate()
+Config.system.trace.stats.period = 1
+assert(not pcall(function() Config:validate() end), "unknown sampling option accepted")
+Config:override({ system = { trace = { stats = false } } })
+Config:validate()
+
 -- 8 SMs * 8 slots * 32768 threads of stacks would cover global memory.
 overridden:override({ system = { num_sm = 8, warps_per_core = 1024 } })
 ok, message = pcall(function() overridden:validate() end)

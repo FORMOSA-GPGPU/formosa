@@ -21,6 +21,7 @@ using Integer = int64_t;
 using Real = double;
 
 class Expr;
+class Selection;
 class Metric;
 class Array;
 template <typename T>
@@ -28,6 +29,7 @@ class Formula;
 
 namespace detail {
 struct Node;
+struct Copier;
 struct Statistic;
 struct ArrayData;
 struct ArrayElement;
@@ -52,6 +54,7 @@ class Expr final {
  private:
   explicit Expr(std::shared_ptr<detail::Node> node);
   friend struct detail::Node;
+  friend struct detail::Copier;
   friend class Group;
   friend class Array;
   friend class Metric;
@@ -67,8 +70,9 @@ class Expr final {
   friend Expr detail::mod(const Expr &lhs, const Expr &rhs);
 
   std::shared_ptr<detail::Node> node_;
-  // A named lookup prints its qualified name while native formulas expand.
-  std::string label_;
+  // A named lookup prints its qualified name while native formulas expand:
+  // the name its group had at the lookup, composed only when printed.
+  std::shared_ptr<const std::string> scope_;
 };
 
 // A registered statistic and its storage. Groups retain the same storage even
@@ -101,7 +105,18 @@ class Group {
   using Formula = lv::stats::Formula<T>;
 
   explicit Group(const char *name);
+  /// In a snapshot, a capture or a difference of two, the handles that these
+  /// return, and a selection of it, hold the whole snapshot. A snapshot is
+  /// read-only.
   Expr get(const std::string &name) const;
+  Group sub_group(const std::string &name) const;
+  /// Select scalar or array paths below this root, retaining formula
+  /// dependencies, except the paths that @p exclude matches.
+  Selection select(const std::vector<std::string> &patterns,
+                   const std::vector<std::string> &exclude) const;
+  Selection select(const std::vector<std::string> &patterns) const;
+  /// Subtract raw values in two independent captures of the same selection.
+  Group operator-(const Group &previous) const;
 
   template <typename T>
   Expr add_formula(const char *name, const char *desc, const Expr &expression);
@@ -118,10 +133,45 @@ class Group {
   void reset();
 
  private:
+  friend class Selection;
+  friend class Sampler;
+  // Overwrites result, a snapshot of the same selection, in place.
+  void subtract_into(const Group &previous, Group &result) const;
   struct Data;
   std::shared_ptr<Data> data_;
   void validate_child_name(const std::string &name) const;
   toml::table contents() const;
+};
+
+/// Fixed output paths and sources. Each capture owns its counters and formulas.
+class Selection {
+ public:
+  Group capture() const;
+  struct Output {
+    std::string path, description, formula;
+    /// Keys of the groups on the path, outermost first, and the statistic's
+    /// name in its group, with "[i]" for an array element, so that a sink can
+    /// arrange outputs by group without parsing paths.
+    std::vector<std::string> groups;
+    std::string name;
+  };
+  /// Metadata in the same order as values(): by the first pattern that
+  /// selects each statistic, then in the model's order. Only formulas have
+  /// expression text.
+  const std::vector<Output> &outputs() const;
+  void values(const Group &snapshot, std::vector<Real> &out) const;
+  std::vector<Real> values(const Group &snapshot) const {
+    std::vector<Real> out;
+    values(snapshot, out);
+    return out;
+  }
+
+ private:
+  friend class Group;
+  friend class Sampler;
+  void read_into(Group &result) const;
+  explicit Selection(Group prototype) : prototype_(std::move(prototype)) {}
+  Group prototype_;
 };
 
 // Integer mutation, numeric reads and expression views share the same storage.

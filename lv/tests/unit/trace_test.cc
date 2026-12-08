@@ -7,6 +7,7 @@
 
 #include <liblv/binding.h>
 #include <liblv/log.h>
+#include <liblv/stats/sink.h>
 #include <liblv/trace.h>
 #include <systemc.h>
 #include <unistd.h>
@@ -17,6 +18,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -72,6 +74,35 @@ const std::vector<const char *> kSteps = {
     )",
 };
 
+struct IntervalSink final : lv::stats::Sink {
+  std::optional<lv::stats::Selection> selected;
+  size_t intervals = 0;
+  bool closed = false;
+  void open(const lv::stats::Selection &selection) override {
+    Check(!selected && selection.outputs().size() == 1 &&
+              selection.outputs()[0].path == "twice",
+          "wrong sink selection");
+    selected = selection;
+  }
+  void emit(sc_time begin, sc_time end,
+            const lv::stats::Group &delta) override {
+    const sc_time edges[]{SC_ZERO_TIME, sc_time(10, SC_NS), sc_time(20, SC_NS),
+                          sc_time(25, SC_NS)};
+    Check(!closed && intervals < 3 && begin == edges[intervals] &&
+              end == edges[intervals + 1],
+          "wrong sink interval");
+    const int expected = intervals == 2 ? 7 : 0;
+    Check(selected && selected->values(delta).at(0) == 2 * expected &&
+              static_cast<int64_t>(delta.get("tail")) == expected,
+          "sink lost the formula or its dependency in the delta group");
+    ++intervals;
+  }
+  void close() override {
+    Check(!closed && intervals == 3, "sink closed twice or missed an interval");
+    closed = true;
+  }
+};
+
 // Runs the scenario and completes its trace.
 void RunScenario(const std::string &prefix) {
   auto &lua = lv::Runtime();
@@ -84,10 +115,84 @@ void RunScenario(const std::string &prefix) {
   LV_TRACE_INSTANT(cpp, "test", "cpp_instant",
                    LV_TRACE_ARG("addr", uint64_t{0x1000}),
                    LV_TRACE_ARG("label", "cmd"));
+  sc_clock clock("clock", sc_time(10, SC_NS));
+  lv::stats::Group root("root");
+  lv::stats::Metric count(&root, "sampled_count", "Counted events");
+  lv::stats::Metric tail(&root, "tail", "");
+  tail += 19;  // Distinguish the delta from the live or captured total.
+  // Registered in the reverse of the order they are selected in.
+  lv::stats::Group tree("tree"), sm("SM0"), core("core");
+  root.add_sub_group(&tree);
+  tree.add_sub_group(&sm);
+  sm.add_sub_group(&core);
+  lv::stats::Metric earlier(&core, "earlier", "");
+  lv::stats::Metric later(&core, "later", "");
+  // Two sinks of one sampler each receive every interval.
+  auto observer = std::make_shared<IntervalSink>();
+  auto second = std::make_shared<IntervalSink>();
+  lua["observer"] = std::shared_ptr<lv::stats::Sink>(observer);
+  lua["second"] = std::shared_ptr<lv::stats::Sink>(second);
+  lua["root"] = root;
+  lua["clock"] = &clock;
+  lua.safe_script(R"(
+    root:add_real_formula("twice", "Events counted twice", root:get("tail") * 2)
+    observing = stats.Sampler(root, clock, {period_cycles = 1, select = {"**"}, exclude = {"sampled*", "tail", "tree.**"}})
+    observing:add_sink(observer)
+    observing:add_sink(second)
+    observing:start()
+    local config = {period_cycles = 1, select = {"sampled_count", "twice"}}
+    sampler = stats.Sampler(root, clock, config)
+    sampler:add_sink(trace.CounterSink())
+    partial = stats.Sampler(root, clock, {period_cycles = 10, select = {"tail"}})
+    partial:add_sink(trace.CounterSink())
+    grouped = stats.Sampler(root, clock, {period_cycles = 10, select = {"**.later", "**.earlier"}})
+    grouped:add_sink(trace.CounterSink())
+    sampler:start()
+    partial:start()
+    grouped:start()
+  )");
   for (size_t step = 0; step < kSteps.size(); ++step) {
     if (step > 0) sc_start(10, SC_NS);
+    count += step + 1;
     lua.safe_script(kSteps[step]);
   }
+  lua.safe_script("sampler:stop()");
+  sc_start(5, SC_NS);
+  tail += 7;
+  sc_stop();
+  Check(observer->closed && second->closed,
+        "simulation stop did not close every sink");
+  lua.safe_script(
+      "observing:stop(); observing, observer, second, sampler, partial, "
+      "grouped, clock, root = nil; "
+      "collectgarbage('collect')");
+  lv::trace::Finish();
+}
+
+// A time resolution coarser than 1 ns still gives whole-ns timestamps, and a
+// pattern that matches nothing only warns. SystemC fixes its resolution before
+// any time exists, so this runs on its own.
+void RunCoarse(const std::string &prefix) {
+  auto &lua = lv::Runtime();
+  lua["output_prefix"] = prefix;
+  lua.safe_script("trace.settings.output_prefix = output_prefix");
+  sc_clock clock("clock", sc_time(20, SC_NS));
+  lv::stats::Group root("coarse");
+  lv::stats::Metric count(&root, "count", "");
+  lua["root"] = root;
+  lua["clock"] = &clock;
+  lua.safe_script(R"(
+    coarse = stats.Sampler(root, clock, {period_cycles = 1, select = {"missing*", "count"}})
+    coarse:add_sink(trace.CounterSink())
+    coarse:start()
+  )");
+  // Each interval's change differs, so each one is written.
+  for (int interval = 1; interval <= 3; ++interval) {
+    count += interval;
+    sc_start(20, SC_NS);
+  }
+  lua.safe_script(
+      "coarse:stop(); coarse, clock, root = nil; collectgarbage('collect')");
   lv::trace::Finish();
 }
 
@@ -97,6 +202,7 @@ struct Event {
   std::string name;
   // Annotations in trace order, as name and printed value.
   std::vector<std::pair<std::string, std::string>> args;
+  double counter = 0;
 };
 
 std::string Value(const DebugAnnotation::Decoder &arg) {
@@ -123,7 +229,10 @@ std::string ReadFile(const std::string &path) {
 struct TrackInfo {
   uint64_t uuid;
   uint64_t parent;
-  std::string name;
+  std::string name, description;
+  // Whether it shows its children in the order of their ranks.
+  bool ordered = false;
+  std::optional<int32_t> rank;
 };
 
 std::vector<TrackInfo> ReadTracks(const std::string &path) {
@@ -134,8 +243,13 @@ std::vector<TrackInfo> ReadTracks(const std::string &path) {
     TracePacket::Decoder packet(*it);
     if (!packet.has_track_descriptor()) continue;
     TrackDescriptor::Decoder track(packet.track_descriptor());
-    tracks.push_back(
-        {track.uuid(), track.parent_uuid(), track.name().ToStdString()});
+    tracks.push_back({track.uuid(), track.parent_uuid(),
+                      track.name().ToStdString(),
+                      track.description().ToStdString(),
+                      track.child_ordering() == TrackDescriptor::EXPLICIT,
+                      track.has_sibling_order_rank()
+                          ? std::optional<int32_t>(track.sibling_order_rank())
+                          : std::nullopt});
   }
   return tracks;
 }
@@ -157,6 +271,7 @@ std::vector<Event> ReadEvents(const std::string &path,
       TrackEvent::Decoder event(packet.track_event());
       Event out{
           packet.timestamp(), event.type(), event.name().ToStdString(), {}};
+      out.counter = event.double_counter_value();
       for (auto a = event.debug_annotations(); a; ++a) {
         DebugAnnotation::Decoder arg(*a);
         out.args.emplace_back(arg.name().ToStdString(), Value(arg));
@@ -200,7 +315,7 @@ void CheckArguments(const std::vector<Event> &events) {
         "instant arguments were lost");
 }
 
-void CheckParents(const std::vector<TrackInfo> &tracks) {
+void CheckTrackDescriptors(const std::vector<TrackInfo> &tracks) {
   std::map<std::string, std::vector<TrackInfo>> named;
   for (const auto &track : tracks) named[track.name].push_back(track);
   for (const char *name :
@@ -209,6 +324,12 @@ void CheckParents(const std::vector<TrackInfo> &tracks) {
                                        name + ", got " +
                                        std::to_string(named[name].size()));
   }
+  const auto &description = named.at("twice").at(0).description;
+  Check(description.find("Events counted twice") != std::string::npos &&
+            description.find("(root.tail * 2)") != std::string::npos,
+        "formula track lost the model's description or expression");
+  Check(named.at("sampled_count").at(0).description == "Counted events",
+        "counter track lost its description");
   const auto uuid = [&](const char *name) {
     return named[name][0].uuid;
   };
@@ -221,6 +342,28 @@ void CheckParents(const std::vector<TrackInfo> &tracks) {
         "a Lua track did not join the parent of a C++ track");
   Check(parent("events") == uuid("Lua"),
         "a track without a parent left the Lua group");
+
+  // A counter sink nests a track per stats group under its own Statistics
+  // track, and each track shows its children in the order of the patterns
+  // that selected them, not by name or registration.
+  const auto by_uuid = [&](uint64_t id) -> const TrackInfo & {
+    for (const auto &track : tracks)
+      if (track.uuid == id) return track;
+    throw std::runtime_error("no track with uuid " + std::to_string(id));
+  };
+  const auto &later = named.at("later").at(0);
+  const auto &earlier = named.at("earlier").at(0);
+  const auto &core = by_uuid(later.parent);
+  const auto &sm = by_uuid(core.parent);
+  const auto &tree = by_uuid(sm.parent);
+  const auto &statistics = by_uuid(tree.parent);
+  Check(earlier.parent == core.uuid && core.name == "core" &&
+            sm.name == "SM0" && tree.name == "tree" &&
+            statistics.name == "Statistics" && statistics.parent == 0,
+        "sampled tracks are not nested by stats group under Statistics");
+  Check(statistics.ordered && tree.ordered && sm.ordered && core.ordered &&
+            later.rank == 0 && earlier.rank == 1,
+        "sampled tracks do not follow the order of the select patterns");
 }
 
 void CheckCppArguments(const std::vector<Event> &events) {
@@ -234,20 +377,44 @@ void CheckCppArguments(const std::vector<Event> &events) {
 
 }  // namespace
 
-int sc_main(int, char *[]) {
+int sc_main(int argc, char *argv[]) {
 #if !ENABLE_PERFETTO
   std::cout << "Pass! Perfetto is disabled, so there is no trace to check.\n";
   return 0;
 #endif
+  const std::string scenario = argc > 1 ? argv[1] : "";
+  if (scenario == "coarse") sc_set_time_resolution(10, SC_NS);
   const std::string prefix = (std::filesystem::temp_directory_path() /
                               ("lv-trace-test-" + std::to_string(getpid())))
                                  .string();
   const std::string path = prefix + ".pftrace";
   try {
+    if (scenario == "coarse") {
+      RunCoarse(prefix);
+      const auto samples = ReadEvents(path, "count");
+      Check(samples.size() == 3 && samples[0].ts == 0 &&
+                samples[0].counter == 1 && samples[1].ts == 20 &&
+                samples[1].counter == 2 && samples[2].ts == 40 &&
+                samples[2].counter == 3,
+            "a 10 ns resolution did not give whole-ns interval starts");
+      std::filesystem::remove(path);
+      std::cout << "Pass!\n";
+      return 0;
+    }
     RunScenario(prefix);
     CheckArguments(ReadEvents(path, "events"));
     CheckCppArguments(ReadEvents(path, "cpp"));
-    CheckParents(ReadTracks(path));
+    CheckTrackDescriptors(ReadTracks(path));
+    const auto tail = ReadEvents(path, "tail");
+    Check(ReadEvents(path, "twice").size() == 1, "unchanged counter repeated");
+    Check(tail.size() == 1 && tail[0].ts == 0 && tail[0].counter == 7,
+          "a stop before the first boundary must flush the final state");
+    const auto samples = ReadEvents(path, "sampled_count");
+    Check(samples.size() == 2 && samples[0].ts == 0 &&
+              samples[0].counter == 1 && samples[1].ts == 10 &&
+              samples[1].counter == 5,
+          "intervals must exclude activity at intermediate boundaries and "
+          "include it at stop");
     std::filesystem::remove(path);
     std::cout << "Pass!\n";
     return 0;

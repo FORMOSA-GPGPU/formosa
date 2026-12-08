@@ -88,6 +88,7 @@ target("lv-log-test", function()
   add_files("unit/log/log_test.cc")
   add_deps("liblv")
   add_tests("log", { pass_outputs = ".*ALL_OK.*", run_timeout = 30000 })
+  add_tests("coarse", { runargs = { "coarse" }, pass_outputs = ".*ALL_OK.*", run_timeout = 30000 })
 end)
 
 target("lv-statistics-test", function()
@@ -106,9 +107,27 @@ end)
 
 target("lv-trace-test", function()
   set_kind("binary")
-  add_files("unit/trace_test.cc")
+  add_files("unit/trace_test.cc", "../src/lv/bindings/stats/sampler.cc")
   add_deps("liblv")
   add_tests("test", { run_timeout = 30000 })
+  add_tests("coarse", { runargs = { "coarse" }, run_timeout = 30000 })
+end)
+
+target("lv-stats-sampler-test", function()
+  set_kind("binary")
+  add_files("unit/stats_sampler.cc", "../src/lv/bindings/stats/sampler.cc")
+  add_deps("liblv")
+  for _, scenario in ipairs({ "boundaries", "stop", "finite", "allocations" }) do
+    add_tests(scenario, { runargs = { scenario }, run_timeout = 30000 })
+  end
+  for _, kind in ipairs({ "get", "sub_group", "select" }) do
+    add_tests("kept_" .. kind, {
+      runargs = { "kept_" .. kind },
+      pass_outputs = ".*Sink 0 of the statistics sampler of root every 1000 cycles, "
+        .. "selecting ticker%.edges, kept the interval past emit%(%).*Pass!.*",
+      run_timeout = 30000,
+    })
+  end
 end)
 
 target("lv-address-router-test", function()

@@ -5,34 +5,42 @@
 #include <fmt/format.h>
 #include <liblv/binding.h>
 #include <liblv/log.h>
+#include <liblv/stats/sink.h>
 #include <liblv/trace.h>
 
 #include <cmath>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "liblv/output.h"
 #include "perfetto.h"
 
-namespace lv {
-namespace trace {
+namespace lv::trace {
 
 class LVDataSource : public perfetto::DataSource<LVDataSource> {
  public:
+  // A burst of events, such as the track descriptors of a sampler, can fill
+  // Perfetto's shared memory before its service, on another thread, drains
+  // it. Wait for the service then, and drop data only if it frees no memory
+  // for seconds.
+  static constexpr perfetto::BufferExhaustedPolicy kBufferExhaustedPolicy =
+      perfetto::BufferExhaustedPolicy::kStallThenDrop;
   void OnSetup(const SetupArgs &) override {}
   void OnStart(const StartArgs &) override {}
   void OnStop(const StopArgs &) override {}
 };
 
-}  // namespace trace
-}  // namespace lv
+}  // namespace lv::trace
 
 PERFETTO_DECLARE_DATA_SOURCE_STATIC_MEMBERS(lv::trace::LVDataSource);
 PERFETTO_DEFINE_DATA_SOURCE_STATIC_MEMBERS(lv::trace::LVDataSource);
@@ -157,8 +165,17 @@ class TraceManager final {
     session_->StartBlocking();
 
     if (settings.streaming && settings.flush_period_sc_time != SC_ZERO_TIME) {
-      flusher_ = std::make_unique<Flusher>("flusher", session_.get(),
-                                           settings.flush_period_sc_time);
+      // The flusher is a module, which SystemC creates only during
+      // elaboration.
+      if (sc_get_curr_simcontext()->elaboration_done()) {
+        LV_WARNING(
+            "Tracing started after elaboration, so it is not flushed every {} "
+            "of simulated time",
+            settings.flush_period_sc_time.to_string());
+      } else {
+        flusher_ = std::make_unique<Flusher>("flusher", session_.get(),
+                                             settings.flush_period_sc_time);
+      }
     }
     started_ = this;
   }
@@ -221,23 +238,51 @@ std::unordered_map<std::string, uint64_t> module_uuids;
 
 uint64_t AllocateUuid() { return global_uuid++; }
 
+// The rank of the next track under each track that shows its children in the
+// order they were created.
+std::unordered_map<uint64_t, int32_t> next_ranks;
+
+// Writes the descriptor of a new track, under the track @p parent_uuid unless
+// it is 0, and returns the new track's UUID. An empty description is left
+// out. With @p ordered, the new track shows its children in the order they are
+// created.
+uint64_t WriteTrackDescriptor(std::string_view name, uint64_t parent_uuid,
+                              bool is_counter, bool ordered,
+                              std::string_view description = {}) {
+  const uint64_t uuid = AllocateUuid();
+  std::optional<int32_t> rank;
+  if (const auto parent = next_ranks.find(parent_uuid);
+      parent != next_ranks.end())
+    rank = parent->second++;
+  if (ordered) next_ranks.emplace(uuid, 0);
+  lv::trace::LVDataSource::Trace(
+      [&](lv::trace::LVDataSource::TraceContext ctx) {
+        auto packet = ctx.NewTracePacket();
+        packet->set_timestamp(0);
+        auto *descriptor = packet->set_track_descriptor();
+        if (parent_uuid != 0) descriptor->set_parent_uuid(parent_uuid);
+        descriptor->set_uuid(uuid);
+        descriptor->set_name(name.data(), name.size());
+        if (!description.empty())
+          descriptor->set_description(description.data(), description.size());
+        if (is_counter) descriptor->set_counter();
+        if (ordered) {
+          descriptor->set_child_ordering(
+              perfetto::protos::pbzero::TrackDescriptor::EXPLICIT);
+        }
+        if (rank) descriptor->set_sibling_order_rank(*rank);
+      });
+  return uuid;
+}
+
 uint64_t GetOrCreateMasterTrackUuid(std::string_view name) {
   auto it = module_uuids.find(std::string(name));
   if (it != module_uuids.end()) {
     return it->second;  // Track exists, return its uuid directly.
   }
 
-  // Creata a track with a new uuid.
-  uint64_t uuid = AllocateUuid();
+  const uint64_t uuid = WriteTrackDescriptor(name, 0, false, false);
   module_uuids.emplace(name, uuid);
-  lv::trace::LVDataSource::Trace(
-      [&](lv::trace::LVDataSource::TraceContext ctx) {
-        auto packet = ctx.NewTracePacket();
-        packet->set_timestamp(0);
-        auto *descriptor = packet->set_track_descriptor();
-        descriptor->set_uuid(uuid);
-        descriptor->set_name(name.data(), name.size());
-      });
 
   // Flush to ensure track is created properly.
   lv::trace::LVDataSource::Trace([](lv::trace::LVDataSource::TraceContext ctx) {
@@ -248,8 +293,7 @@ uint64_t GetOrCreateMasterTrackUuid(std::string_view name) {
 
 }  // namespace
 
-namespace lv {
-namespace trace {
+namespace lv::trace {
 
 void Finish() {
   TraceManager *manager = TraceManager::Started();
@@ -262,20 +306,12 @@ Track CreateSubTrackWithName(std::string_view parent_name,
                              std::string_view name, bool is_counter) {
   if constexpr (!ENABLE_PERFETTO) return Track(false, false, 0);
   TraceManager::Initialize();
-  uint64_t parent_uuid = GetOrCreateMasterTrackUuid(parent_name);
-  uint64_t uuid = AllocateUuid();
-  LVDataSource::Trace([&](LVDataSource::TraceContext ctx) {
-    auto packet = ctx.NewTracePacket();
-    packet->set_timestamp(0);
-    auto *descriptor = packet->set_track_descriptor();
-    descriptor->set_parent_uuid(parent_uuid);
-    descriptor->set_uuid(uuid);
-    descriptor->set_name(name.data(), name.size());
-    if (is_counter) {
-      descriptor->set_counter();
-    }
-  });
-  return Track(true, is_counter, uuid);  // Enabled by default.
+  // Tracks under the same name share one parent, which leaves their order to
+  // the UI.
+  return Track(
+      true, is_counter,
+      WriteTrackDescriptor(name, GetOrCreateMasterTrackUuid(parent_name),
+                           is_counter, false));
 }
 
 Track NewModuleTrackImpl(sc_module *mod, std::string_view name,
@@ -283,7 +319,80 @@ Track NewModuleTrackImpl(sc_module *mod, std::string_view name,
   return CreateSubTrackWithName(mod->name(), name, is_counter);
 }
 
+Track CreateTrack(std::string_view name) {
+  if constexpr (!ENABLE_PERFETTO) return Track(false, false, 0);
+  TraceManager::Initialize();
+  return Track(true, false, WriteTrackDescriptor(name, 0, false, true));
+}
+
+Track CreateSubTrack(const Track &parent, std::string_view name,
+                     bool is_counter, std::string_view description) {
+  // Without Perfetto, or under a track Perfetto never saw, there is nothing
+  // to attach to.
+  if (parent.uuid() == 0) return Track(false, is_counter, 0);
+  return Track(true, is_counter,
+               WriteTrackDescriptor(name, parent.uuid(), is_counter,
+                                    !is_counter, description));
+}
+
 namespace {
+
+/**
+ * @brief Writes each selected statistic as a counter track under a
+ * "Statistics" track, with one level per stats group on its path.
+ */
+class CounterSink final : public stats::Sink {
+ public:
+  void open(const stats::Selection &selection) override {
+    if (selection_) LV_FATAL("A counter sink belongs to one sampler");
+    selection_ = selection;
+    root_.emplace(CreateTrack("Statistics"));
+    // Groups and statistics show in the order the outputs create them.
+    for (const auto &output : selection.outputs()) {
+      const Track *parent = &*root_;
+      std::string key;
+      for (const auto &group : output.groups) {
+        key += group + ".";
+        auto it = groups_.find(key);
+        if (it == groups_.end())
+          it =
+              groups_.emplace(key, CreateSubTrack(*parent, group, false)).first;
+        parent = &it->second;
+      }
+      std::string description = output.description;
+      if (!output.formula.empty()) {
+        if (!description.empty()) description += '\n';
+        description += "Interval value = " + output.formula;
+      }
+      tracks_.push_back(
+          CreateSubTrack(*parent, output.name, true, description));
+    }
+    // emit() alternates the two buffers.
+    values_.reserve(tracks_.size());
+    previous_.reserve(tracks_.size());
+  }
+
+  void emit(sc_time begin, sc_time, const stats::Group &delta) override {
+    selection_->values(delta, values_);
+    const auto timestamp = whole_ns(begin);
+    for (size_t i = 0; i < values_.size(); ++i) {
+      const auto value = values_[i];
+      if (!previous_.empty() &&
+          (previous_[i] == value ||
+           (std::isnan(previous_[i]) && std::isnan(value))))
+        continue;
+      TraceCounter(tracks_[i], "stats", value, timestamp, {});
+    }
+    previous_.swap(values_);
+  }
+
+ private:
+  std::optional<stats::Selection> selection_;
+  std::optional<Track> root_;
+  std::map<std::string, Track> groups_;
+  std::vector<Track> tracks_;
+  std::vector<double> previous_, values_;
+};
 
 template <typename Args>
 void AddArgs(perfetto::protos::pbzero::TrackEvent *event, const Args &args) {
@@ -489,6 +598,12 @@ LV_BINDING(trace, Track)
 
 LV_MODULE(trace)
     .function(
+        "CounterSink",
+        []() -> std::shared_ptr<stats::Sink> {
+          return std::make_shared<CounterSink>();
+        },
+        lv::doc("Write interval statistics to Perfetto counter tracks."))
+    .function(
         "event_begin",
         [](const Track &track, const char *category, const char *name) {
           LV_TRACE_BEGIN(track, category, name);
@@ -539,5 +654,4 @@ LV_MODULE(trace)
                 "booleans or numbers, and a pair with a nil value is "
                 "skipped."));
 
-}  // namespace trace
-}  // namespace lv
+}  // namespace lv::trace

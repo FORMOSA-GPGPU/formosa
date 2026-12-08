@@ -113,7 +113,7 @@ local config = {
       },
       -- ilha.command_packet_abi carries hal/src/hal/command_packet.h, preprocessed
       -- for the LuaJIT FFI at build time.
-      depends = { "lv.liblv", "lv.lua", "lv.bindings.build", "hal" },
+      depends = { "lv.liblv", "lv.lua", "lv.bindings.build", "lv.bindings.stats", "hal" },
     },
     ["repo.build"] = {
       paths = {
@@ -188,6 +188,7 @@ local config = {
     },
     ["lv.bindings.nic"] = make_lv_binding_component("nic"),
     ["lv.bindings.simple"] = make_lv_binding_component("simple"),
+    ["lv.bindings.stats"] = make_lv_binding_component("stats"),
     ["lv.bindings.systemc"] = make_lv_binding_component("systemc"),
     ["lv.bindings.workload"] = make_lv_binding_component("workload"),
     ["lv.tests.unit"] = {
@@ -204,6 +205,7 @@ local config = {
         "lv.bindings.vfio_user",
         "lv.bindings.nic",
         "lv.bindings.simple",
+        "lv.bindings.stats",
         "lv.bindings.systemc",
         "lv.bindings.workload",
       },
@@ -260,14 +262,19 @@ local config = {
         "lv.bindings.simple",
       },
     },
+    ["simtix.bank_totals"] = {
+      paths = { "simtix/lua/bank_totals.lua" },
+      depends = { "lv.lua" },
+    },
     ["simtix.banked_memory"] = {
       paths = { "simtix/lua/banked_memory.lua" },
-      depends = { "simtix.mem", "lv.lua", "lv.bindings.nic" },
+      depends = { "simtix.mem", "simtix.bank_totals", "lv.lua", "lv.bindings.nic" },
     },
     ["simtix.banked_cache"] = {
       paths = { "simtix/lua/banked_cache.lua" },
       depends = {
         "simtix.cache",
+        "simtix.bank_totals",
         "lv.lua",
         "ilha.platform",
         "lv.bindings.nic",
@@ -302,6 +309,10 @@ local config = {
     },
     ["simtix.tests.utils"] = {
       paths = { "simtix/tests/utils/**" },
+      depends = { "simtix.tests.build" },
+    },
+    ["simtix.tests.mem"] = {
+      paths = { "simtix/tests/mem/**" },
       depends = { "simtix.tests.build" },
     },
     ["simtix.tests.sm"] = {
@@ -542,6 +553,16 @@ local config = {
       },
       selectors = { "lv/simtix/utils/**" },
     },
+    ["simtix.mem.unit"] = {
+      depends = {
+        "simtix.banked_memory",
+        "simtix.tests.mem",
+        "lv.executable",
+        "lv.bindings.simple",
+        "lv.bindings.systemc",
+      },
+      selectors = { "lv/simtix/mem/**" },
+    },
     ["simtix.scalar_core"] = {
       depends = {
         "tests.baremetal-freertos",
@@ -586,6 +607,7 @@ local config = {
         "lv-statistics-test/*",
         "lv-schema-test/*",
         "lv-trace-test/*",
+        "lv-stats-sampler-test/*",
         "lv-address-router-test/*",
         "lv-axi-test/**",
         "lv-axi-rejection-test/**",
@@ -654,6 +676,7 @@ local config = {
         "lv-statistics-test/*",
         "lv-schema-test/*",
         "lv-trace-test/*",
+        "lv-stats-sampler-test/*",
         "lv-address-router-test/*",
         "lv-axi-test/**",
         "lv-axi-rejection-test/**",
