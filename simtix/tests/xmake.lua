@@ -33,6 +33,11 @@ target("lv", function()
   core("ghost_scheduler_ooo", "ghost_scheduler")
   core("coalescing_lsu_outstanding", "lsu_outstanding")
   core("frontend_restart", "frontend_restart")
+  core(
+    "frontend/full_ring",
+    "frontend",
+    { "--fetch-width", "1", "--num-fetch-filter-entries", "2", "--total-issued", "100" }
+  )
   for _, nw in ipairs({ 8, 16, 32 }) do
     for _, ns in ipairs({ 1, 2, 4 }) do
       local args = { "--num-warps", tostring(nw), "--num-subcores", tostring(ns) }

@@ -75,6 +75,7 @@ class FetchEntry {
   }
 
   bool ready() const { return ready_; }
+  uint64_t address() const { return ext_.ip; }
   tlm::tlm_generic_payload *payload() { return &payload_; }
   const std::vector<Packet *> &packets() const { return packets_; }
 

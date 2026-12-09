@@ -81,3 +81,20 @@ assert(
   counter("num_fetches_filtered") == filtered + 1,
   "the old group's tail erased the replacement request"
 )
+
+-- Until a group's first word is broadcast, another warp must not fetch it.
+tester:deactivate(0)
+sc.start(200 * period)
+tester:activate(0)
+tester:restart(0, 0x400)
+sc.start(10 * period)
+tester:activate(1)
+tester:restart(1, 0x400)
+local requests, filled = counter("fetch_requests"), counter("instr_filled")
+filtered = counter("num_fetches_filtered")
+while true do
+  sc.start(period)
+  if counter("instr_filled") ~= filled then break end
+  assert(counter("fetch_requests") == requests, "a group in flight was fetched again")
+end
+assert(counter("num_fetches_filtered") > filtered, "warp 1 never tried to fetch")

@@ -20,8 +20,7 @@ namespace simtix::pipelined {
 
 void Frontend::PCGen() {
   // Skip PC gen if we don't have enough capacity for the new fetch requests
-  if (fetch_filter_.size() >= num_fetch_filter_entries_ ||
-      free_fetch_entries_.empty() || pc_gen_q_.num_free() == 0) {
+  if (alloc_ptr_ - retire_ptr_ >= fetch_ring_.size()) {
     goto FINALLY;
   }
 
@@ -59,25 +58,26 @@ void Frontend::Fetch() {
   // 1. Collect a ready fetch entry
   //
   // Make sure there are enough spaces for the fetched packets
-  if (fetch_q_.num_free() >= fetch_width_) {
-    // Make sure there is a ready fetch entry
-    auto *entry = GetReadyFetchEntry();
-    if (entry) {
-      // Move all the packets to the fetch Q and recycle the fetch entry
-      for (Packet *p : entry->packets()) {
+  if (deliver_ptr_ != send_ptr_ && fetch_q_.num_free() >= fetch_width_) {
+    // Make sure the oldest undelivered fetch entry is ready
+    FetchEntry &entry = FetchEntryAt(deliver_ptr_);
+    if (entry.ready()) {
+      // Move all the packets to the fetch Q
+      for (Packet *p : entry.packets()) {
         fetch_q_.write(p);
         WITH_TRACER(StartStage(p, 0, "F2"));
       }
-      FreeFetchEntry(entry);
+      entry.Reset();
+      ++deliver_ptr_;
     }
   }
 
   // 2. Issue a new fetch request
   //
   // Make sure there is a fetch request and imem_port_ has a free slot for it
-  if (pc_gen_q_.num_available() > 0 && imem_port_.req_port->num_free() > 0) {
-    FetchEntry *entry = pc_gen_q_.read();
-    imem_port_.req_port->nb_write(entry->payload());
+  if (send_ptr_ != alloc_ptr_ && imem_port_.req_port->num_free() > 0) {
+    imem_port_.req_port->nb_write(FetchEntryAt(send_ptr_).payload());
+    ++send_ptr_;
   }
 }
 
@@ -121,9 +121,10 @@ void Frontend::Broadcast() {
     core_->stats()->instr_filled++;
 
     // Once the first word has passed, a later warp may need to refetch it.
-    if (packet->wpc == ToFetchGroupAddress(packet->wpc)) {
-      auto it = FindFetchFilterEntry(packet->wpc);
-      if (it != fetch_filter_.end()) fetch_filter_.erase(it);
+    // Groups pass in allocation order: it is the oldest delivered one's.
+    if (retire_ptr_ != deliver_ptr_ &&
+        packet->wpc == FetchEntryAt(retire_ptr_).address()) {
+      ++retire_ptr_;
     }
 
     for (uint32_t i = 0; i < num_warps_; ++i) {
@@ -303,29 +304,32 @@ void Frontend::TryLinkRedirectTarget(uint32_t wid, Packet *consumer) {
   pending_edge_valid_[wid] = false;
 }
 
-std::vector<uint64_t>::iterator Frontend::FindFetchFilterEntry(
-    uint64_t fg_addr) {
-  return std::find(fetch_filter_.begin(), fetch_filter_.end(), fg_addr);
+bool Frontend::IsFetchGroupInFlight(uint64_t fg_addr) const {
+  for (uint64_t ptr = retire_ptr_; ptr != alloc_ptr_; ++ptr) {
+    if (FetchEntryAt(ptr).address() == fg_addr) return true;
+  }
+  return false;
 }
 
 void Frontend::GenerateFetchRequest(uint32_t wid, AdmitOrigin origin) {
   // Filter the request if IWIS is enabled and the FG addr already exists.
   const uint64_t fg_addr = ToFetchGroupAddress(fetch_pc_[wid]);
-  if (enable_iwis_ && FindFetchFilterEntry(fg_addr) != fetch_filter_.end()) {
+  if (enable_iwis_ && IsFetchGroupInFlight(fg_addr)) {
     core_->stats()->num_fetches_filtered++;
     return;
   }
 
   // Fetch filter missed or IWIS is not enabled
-  fetch_filter_.push_back(fg_addr);
   update_fetch_pc_.notify(wid, fg_addr);
 
-  auto *entry = AllocateFetchEntry(fg_addr);
+  FetchEntry &entry = FetchEntryAt(alloc_ptr_++);
+  assert(entry.packets().empty());
+  entry.SetAddress(fg_addr);
   for (uint32_t i = 0; i < fetch_width_; ++i) {
     Packet *p = core_->AllocatePacket();
     p->wid = wid;
     p->wpc = fg_addr + i * 4;
-    entry->AddPacket(p);
+    entry.AddPacket(p);
     WITH_TRACER(Declare(p));
     WITH_TRACER(StartStage(p, 0, "F1"));
   }
@@ -335,8 +339,6 @@ void Frontend::GenerateFetchRequest(uint32_t wid, AdmitOrigin origin) {
   } else {
     core_->stats()->fetch_due_to_starving++;
   }
-
-  pc_gen_q_.write(entry);
 }
 
 #undef WITH_TRACER

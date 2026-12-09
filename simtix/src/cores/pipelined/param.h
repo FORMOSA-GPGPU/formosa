@@ -23,7 +23,6 @@ struct Param {
 
   // Frontend
   uint32_t num_fetch_filter_entries = 8;
-  uint32_t num_fetch_entries = 8;
   bool enable_iwis = true;
 
   // Ghost scheduler
@@ -50,8 +49,9 @@ struct Param {
       LV_FIELD(fetch_width, "Number of fetch requests per cycle"),
       LV_FIELD(decode_width, "Number of decoders"),
       LV_FIELD(num_subcores, "Number of subcores or warp schedulers"),
-      LV_FIELD(num_fetch_filter_entries, "Number of fetch filter entries"),
-      LV_FIELD(num_fetch_entries, "Number of fetch entries"),
+      LV_FIELD(num_fetch_filter_entries,
+               "Number of fetch ring entries: fetch groups in flight until "
+               "their first instruction is broadcast"),
       LV_FIELD(enable_iwis, "Whether or not to enable IWIS"),
       LV_FIELD(enable_ghost_scheduler,
                "Whether or not to enable out-of-order ghost scheduler"),

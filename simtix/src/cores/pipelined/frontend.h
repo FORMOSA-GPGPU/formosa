@@ -12,7 +12,8 @@
 #include <tlm_core/tlm_1/tlm_req_rsp/tlm_channels/tlm_fifo/tlm_fifo.h>
 #include <tlm_core/tlm_2/tlm_generic_payload/tlm_gp.h>
 
-#include <queue>
+#include <memory>
+#include <vector>
 
 #include "cores/pipelined/fetch_entry.h"
 #include "cores/pipelined/packet.h"
@@ -48,12 +49,10 @@ class Frontend : public sc_module {
         num_warps_(param.num_warps),
         fetch_width_(pipe_param.fetch_width),
         decode_width_(pipe_param.decode_width),
-        num_fetch_filter_entries_(pipe_param.num_fetch_filter_entries),
         enable_iwis_(pipe_param.enable_iwis),
         core_(core),
         prioritized_(0),
         imem_port_("imem_port"),
-        pc_gen_q_("pc_gen_q", 2),
         fetch_q_("fetch_q", fetch_width_ * 2),
         decode_q_("decode_q", decode_width_ * 2),
         fetch_pc_(num_warps_),
@@ -88,10 +87,9 @@ class Frontend : public sc_module {
     sensitive << flush_event_;
     dont_initialize();
 
-    fetch_entries_.reserve(pipe_param.num_fetch_entries);
-    for (uint32_t i = 0; i < pipe_param.num_fetch_entries; ++i) {
-      fetch_entries_.emplace_back(std::make_unique<FetchEntry>(fetch_width_));
-      free_fetch_entries_.push(fetch_entries_.back().get());
+    fetch_ring_.reserve(pipe_param.num_fetch_filter_entries);
+    for (uint32_t i = 0; i < pipe_param.num_fetch_filter_entries; ++i) {
+      fetch_ring_.emplace_back(std::make_unique<FetchEntry>(fetch_width_));
     }
 
     eligible_warps_.push_back(&starving_warps_);
@@ -206,45 +204,31 @@ class Frontend : public sc_module {
     return fg_end <= next_pc_[wid] + num_unoccupied * 4;
   }
 
-  std::vector<uint64_t>::iterator FindFetchFilterEntry(uint64_t fg_addr);
-
-  FetchEntry *AllocateFetchEntry(uint64_t addr) {
-    assert(!free_fetch_entries_.empty());
-    FetchEntry *entry = free_fetch_entries_.front();
-    entry->SetAddress(addr);
-    pending_fetch_entries_.push(entry);
-    free_fetch_entries_.pop();
-    return entry;
+  FetchEntry &FetchEntryAt(uint64_t ptr) const {
+    return *fetch_ring_[ptr % fetch_ring_.size()];
   }
 
-  FetchEntry *GetReadyFetchEntry() {
-    if (pending_fetch_entries_.empty()) return nullptr;
-    auto *entry = pending_fetch_entries_.front();
-    if (!entry->ready()) return nullptr;
-    pending_fetch_entries_.pop();
-    return entry;
-  }
-
-  void FreeFetchEntry(FetchEntry *entry) {
-    entry->Reset();
-    free_fetch_entries_.push(entry);
-  }
+  bool IsFetchGroupInFlight(uint64_t fg_addr) const;
 
   const uint32_t num_warps_;
   const uint32_t fetch_width_;
   const uint32_t decode_width_;
-  const uint32_t num_fetch_filter_entries_;
   const bool enable_iwis_;
   ToFrontendIntf *const core_;
 
-  // Fetch buffer
-  std::vector<std::unique_ptr<FetchEntry>> fetch_entries_;
-  std::queue<FetchEntry *> free_fetch_entries_;
-  std::queue<FetchEntry *> pending_fetch_entries_;
+  // Fetch ring: the in-flight fetch groups in allocation order, with
+  // retire <= deliver <= send <= alloc. The pointers count up and never wrap.
+  //   [send, alloc)     not sent to imem yet
+  //   [deliver, alloc)  not in fetch_q_ yet
+  //   [retire, alloc)   first word not broadcast yet: the IWIS fetch filter
+  std::vector<std::unique_ptr<FetchEntry>> fetch_ring_;
+  uint64_t alloc_ptr_ = 0;
+  uint64_t send_ptr_ = 0;
+  uint64_t deliver_ptr_ = 0;
+  uint64_t retire_ptr_ = 0;
   lv::TlmSource imem_port_;
 
   // Pipelined registers
-  sc_fifo<FetchEntry *> pc_gen_q_;
   sc_fifo<Packet *> fetch_q_;
   tlm::tlm_fifo<Packet *> decode_q_;
 
@@ -252,7 +236,6 @@ class Frontend : public sc_module {
   uint32_t prioritized_;
   std::vector<uint64_t> fetch_pc_;
   std::vector<uint64_t> next_pc_;
-  std::vector<uint64_t> fetch_filter_;
 
   // This class is used to notify the UpdateFetchPC process with two arguments:
   // wid and fg_addr.
