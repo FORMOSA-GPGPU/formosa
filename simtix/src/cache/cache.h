@@ -298,6 +298,7 @@ class Cache : public sc_module, public PacketLifecycleIntf {
   void MarkProgress(const char *reason);
   void MarkBlockReason(const char *reason, bool external_wait);
   void CheckDeadlockWatchdog();
+  void RecordActivity();
   WatchdogSnapshot MakeWatchdogSnapshot() const;
   bool HasWatchdogPendingWork(const WatchdogSnapshot &snapshot) const;
   static bool WatchdogSnapshotsEqual(const WatchdogSnapshot &lhs,
@@ -371,6 +372,8 @@ class Cache : public sc_module, public PacketLifecycleIntf {
   uint64_t cmd_writeback_wait_log_count_ = 0;
 
   uint64_t progress_epoch_ = 0;
+  // Whether any stage advanced in the current tick; feeds the activity stats.
+  bool tick_progressed_ = false;
   DeadlockWatchdog deadlock_watchdog_;
   bool defer_mshr_mem_req_for_write_buffer_ = false;
   // Active escape operations on one line; non_atomic_bypass counts the

@@ -49,9 +49,21 @@ void Frontend::PCGen() {
   }
 FINALLY:
   issuing_warps_ = 0;
+  // Fetch has work while a request is outstanding or an active warp starves.
+  tick_.fetch_has_work |= deliver_ptr_ != alloc_ptr_;
+  uint32_t held = 0;
+  uint32_t active_warps = 0;
   for (uint32_t i = 0; i < num_warps_; ++i) {
-    starving_warps_[i] = ibuffer_[i].nb_can_get() == false;
+    const bool starving = ibuffer_[i].nb_can_get() == false;
+    starving_warps_[i] = starving;
+    if (core_->active_warps().val()[i] != 1) continue;
+    tick_.fetch_has_work |= starving;
+    held += ibuffer_[i].used();
+    ++active_warps;
   }
+  tick_.ibuffer_holds = held > 0;
+  stats_.ibuffer_occupancy_sum += held;
+  stats_.ibuffer_warp_cycles += active_warps;
 }
 
 void Frontend::Fetch() {
@@ -62,6 +74,7 @@ void Frontend::Fetch() {
     // Make sure the oldest undelivered fetch entry is ready
     FetchEntry &entry = FetchEntryAt(deliver_ptr_);
     if (entry.ready()) {
+      tick_.fetch_moved = true;
       // Move all the packets to the fetch Q
       for (Packet *p : entry.packets()) {
         fetch_q_.write(p);
@@ -78,15 +91,18 @@ void Frontend::Fetch() {
   if (send_ptr_ != alloc_ptr_ && imem_port_.req_port->num_free() > 0) {
     imem_port_.req_port->nb_write(FetchEntryAt(send_ptr_).payload());
     ++send_ptr_;
+    tick_.fetch_moved = true;
   }
 }
 
 void Frontend::Decode() {
+  tick_.decode_has_work = fetch_q_.num_available() > 0;
   // Run the decoding process for the maximum allowed iterations
   for (uint32_t i = 0; i < decode_width_; ++i) {
     if (fetch_q_.num_available() == 0 || !decode_q_.nb_can_put()) {
       break;
     }
+    tick_.decode_moved = true;
     Packet *p = fetch_q_.read();
     p->instr = simtix::Decode(p->iword);
     decode_q_.put(p);
@@ -322,6 +338,7 @@ void Frontend::GenerateFetchRequest(uint32_t wid, AdmitOrigin origin) {
   // Fetch filter missed or IWIS is not enabled
   update_fetch_pc_.notify(wid, fg_addr);
 
+  tick_.fetch_moved = true;
   FetchEntry &entry = FetchEntryAt(alloc_ptr_++);
   assert(entry.packets().empty());
   entry.SetAddress(fg_addr);

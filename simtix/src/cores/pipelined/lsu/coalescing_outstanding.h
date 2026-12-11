@@ -99,6 +99,7 @@ class CoalescingOutstandingLsu : public Lsu {
         stack_size_(param.thread_stack_pool.size),
         stack_size_per_thread_(param.thread_stack_pool.slot_size),
         stats_(name) {
+    stats_.add_sub_group(&activity_);
     CheckPowerOfTwo("cache_block_size", cache_block_size_);
     if (inflight_slots_.empty()) {
       LV_FATAL(
@@ -166,6 +167,11 @@ class CoalescingOutstandingLsu : public Lsu {
   }
 
  protected:
+  void RecordCycle() override {
+    stats_.inflight_slot_cycles += in_flight_count_;
+    stats_.inflight_capacity_cycles += inflight_slots_.size();
+  }
+
   // Hardware config
   const uint64_t cache_block_size_;
   // Core config
@@ -255,6 +261,8 @@ class CoalescingOutstandingLsu : public Lsu {
     Formula<Integer> total_line_request;
     Formula<Integer> total_lane_request;
     Formula<Real> memory_coalescing_efficiency;
+    Metric inflight_slot_cycles;
+    Metric inflight_capacity_cycles;
 
     Stats(const char *name)
         : Group(name),
@@ -277,7 +285,11 @@ class CoalescingOutstandingLsu : public Lsu {
                   "Total number of coalesced line requests"),
           LV_STAT(total_lane_request, "Total number of active memory lanes"),
           LV_STAT(memory_coalescing_efficiency,
-                  "Active memory lanes per coalesced line request") {
+                  "Active memory lanes per coalesced line request"),
+          LV_STAT(inflight_slot_cycles,
+                  "Sum over cycles of the in-flight slots in use"),
+          LV_STAT(inflight_capacity_cycles,
+                  "Sum over cycles of the in-flight slots") {
       total_stack_line_request = stack_reads_line_reqs + stack_writes_line_reqs;
       total_non_stack_line_request =
           non_stack_reads_line_reqs + non_stack_writes_line_reqs;

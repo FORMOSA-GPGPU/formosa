@@ -25,6 +25,13 @@ void PipelinedCore::Tick() {
   // as the denominator instead of raw mcycle.
   if (active_mask_.val() != 0) stats_.active_cycles++;
 
+  // A warp is in use from its work group's dispatch until it returns to idle,
+  // which includes waiting at a barrier.
+  uint32_t idle_warps = 0;
+  for (int w = 0; w < num_warps_; ++w) idle_warps += idle_mask_.val()[w] == 1;
+  stats_.dispatched_warp_cycles += num_warps_ - idle_warps;
+  stats_.warp_cycles += num_warps_;
+
   if (heartbeat_frequency_ > 0) {
     uint64_t instret_now =
         static_cast<uint64_t>(std::max<int64_t>(stats_.total_instret, 0));

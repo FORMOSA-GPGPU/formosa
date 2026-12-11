@@ -99,6 +99,7 @@ void Backend::Issue() {
 
   uint32_t wid = sched_->SelectWarp(ready_warps_);
   stats->issue_cycles++;
+  tick_.issued = true;
   Packet *packet = from_frontend[get_local_wid(wid)]->get();
   WITH_TRACER(StartStage(packet, 0, "Is"));
 
@@ -121,14 +122,62 @@ void Backend::Issue() {
 
   scoreboard_.Issue(packet);
   collect_q_.nb_put(packet);
+  ++collect_in_flight_;
   inflight_counter_[get_local_wid(packet->wid)]++;
 }
 
+void Backend::ObserveOperandCollect() {
+  // Puts become readable one delta later, so the growth since the last tick's
+  // read is what the collector delivered in the previous cycle.
+  const int delivered = execute1_q_.used() - execute1_q_used_;
+  assert(delivered >= 0 &&
+         static_cast<uint32_t>(delivered) <= collect_in_flight_);
+  tick_.collect_had_work = collect_in_flight_ > 0;
+  tick_.collected = delivered > 0;
+  collect_in_flight_ -= delivered;
+}
+
+bool Backend::PutToFunctionUnit(uint32_t fuid, tlm::tlm_fifo<Packet *> *req_q,
+                                Packet *packet) {
+  if (!req_q->nb_put(packet)) {
+    return false;
+  }
+  ++fu_in_flight_[fuid];
+  return true;
+}
+
+void Backend::RecordActivity() {
+  execute1_q_used_ = execute1_q_.used();
+
+  stats_.issue.Record(tick_.issue_has_work, tick_.issued);
+  stats_.collect.Record(tick_.collect_had_work, tick_.collected);
+  stats_.execute1.Record(tick_.execute1_has_work, tick_.execute1_moved);
+  stats_.execute2.Record(tick_.execute2_has_work, tick_.execute2_moved);
+
+  Activity *const units[] = {&stats_.alu, &stats_.mdu, &stats_.fpu};
+  bool result_ready = false;
+  for (uint32_t fuid = 0; fuid < kNumFunctionUnits; ++fuid) {
+    result_ready |= tick_.fu_result_ready[fuid];
+    if (fuid == kLsu) continue;
+    const bool has_work = tick_.fu_had_work[fuid] || fu_in_flight_[fuid] > 0;
+    const bool result_waits =
+        tick_.fu_result_ready[fuid] && !tick_.fu_result_taken[fuid];
+    units[fuid]->Record(has_work, has_work && !result_waits);
+  }
+
+  // Writeback counts finished results entering writeback_q_ only: busy when
+  // one enters, blocked when one waits on a full queue. The arbitrator's
+  // writes and retirement are outside it.
+  stats_.writeback.Record(result_ready, tick_.writeback_moved);
+}
+
 void Backend::Execute1() {
+  tick_.execute1_has_work = execute1_q_.nb_can_get();
   if (!execute1_q_.nb_can_get() || !execute2_q_.nb_can_put()) {
     return;
   }
 
+  tick_.execute1_moved = true;
   Packet *packet = execute1_q_.get();
   WITH_TRACER(StartStage(packet, 0, "X1"));
 
@@ -162,6 +211,7 @@ void Backend::Execute2() {
   if (!execute2_q_.nb_peek(packet)) {
     return;
   }
+  tick_.execute2_has_work = true;
 
   uint32_t wid = packet->wid;
   ExecFlag flag = packet->flag;
@@ -173,15 +223,15 @@ void Backend::Execute2() {
     // have dedicated selectors; everything else (including JAL and JALR) falls
     // back to the ALU.
     if (HasFlag(flag, ExecFlag::FPU)) {
-      if (!fpu_req_q_.nb_put(packet)) {
+      if (!PutToFunctionUnit(kFpu, &fpu_req_q_, packet)) {
         return;
       }
     } else if (HasFlag(flag, ExecFlag::MDU)) {
-      if (!mdu_req_q_.nb_put(packet)) {
+      if (!PutToFunctionUnit(kMdu, &mdu_req_q_, packet)) {
         return;
       }
     } else {
-      if (!alu_req_q_.nb_put(packet)) {
+      if (!PutToFunctionUnit(kAlu, &alu_req_q_, packet)) {
         return;
       }
     }
@@ -197,26 +247,26 @@ void Backend::Execute2() {
 
   // Load, store, and atomic instructions go to LSU.
   if (HasFlag(flag, ExecFlag::ATOMIC | ExecFlag::FENCE)) {
-    if (!lsu_req_q_.nb_put(packet)) {
+    if (!PutToFunctionUnit(kLsu, &lsu_req_q_, packet)) {
       return;
     }
   }
 
   if (HasFlag(flag, ExecFlag::LOAD)) {
-    if (!lsu_req_q_.nb_put(packet)) {
+    if (!PutToFunctionUnit(kLsu, &lsu_req_q_, packet)) {
       return;
     }
   }
 
   if (HasFlag(flag, ExecFlag::STORE)) {
-    if (!lsu_req_q_.nb_put(packet)) {
+    if (!PutToFunctionUnit(kLsu, &lsu_req_q_, packet)) {
       return;
     }
   }
 
   // CSR instructions goes to ALU after executing the CSR operation.
   if (HasFlag(flag, ExecFlag::CSR)) {
-    if (!alu_req_q_.nb_put(packet)) {
+    if (!PutToFunctionUnit(kAlu, &alu_req_q_, packet)) {
       return;
     }
     ExecuteCsrOp(packet);
@@ -295,6 +345,7 @@ void Backend::Execute2() {
 
   WITH_TRACER(StartStage(packet, 0, "X2"));
   execute2_q_.get();
+  tick_.execute2_moved = true;
 
   if (retire) {
     scoreboard_.Commit(packet);
@@ -303,6 +354,11 @@ void Backend::Execute2() {
 }
 
 void Backend::Writeback() {
+  for (uint32_t fuid = 0; fuid < fus_.size(); ++fuid) {
+    tick_.fu_had_work[fuid] = fu_in_flight_[fuid] > 0;
+    tick_.fu_result_ready[fuid] = fus_[fuid]->nb_can_get();
+  }
+
   if (!writeback_q_.nb_can_put()) {
     return;
   }
@@ -314,6 +370,9 @@ void Backend::Writeback() {
     if (fus_[fuid]->nb_get(packet)) {
       writeback_q_.put(packet);
       prioritized_fu_ = (fuid + 1) % fus_.size();
+      tick_.fu_result_taken[fuid] = true;
+      tick_.writeback_moved = true;
+      --fu_in_flight_[fuid];
       break;
     }
   }
@@ -457,6 +516,7 @@ void Backend::UpdateReadyWarps() {
     }
   }
   stats->frontend_starved_warp_count_sum += frontend_starved_warps;
+  tick_.issue_has_work = scheduler_eligible_warps > frontend_starved_warps;
 
   // A frontend-starvation stall is a cycle in which there is at least one
   // scheduler-eligible warp, but every eligible warp lacks an instruction in

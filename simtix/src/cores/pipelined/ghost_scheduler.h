@@ -26,6 +26,7 @@
 #include "cores/pipelined/scoreboard.h"
 #include "cores/warp_mask.h"
 #include "konata/konata.h"
+#include "utils/activity.h"
 
 namespace simtix::pipelined {
 
@@ -179,6 +180,11 @@ class GhostScheduler : public sc_module {
     CollectStateChanges();
     UpdateInstructionTable();
     DispatchToIssueBuffer();
+    // Busy when an instruction entered or left the issue buffers since the
+    // last tick; blocked while instructions are held or offered and none did.
+    activity_.Record(holds_instructions_, moved_instruction_);
+    holds_instructions_ = false;
+    moved_instruction_ = false;
   }
 
   // Applies deferred changes and records the post-issue scheduler state.
@@ -319,6 +325,9 @@ class GhostScheduler : public sc_module {
   ToGhostSchedulerIntf *const core_;
   Scoreboard *const scoreboard_;
   Stats stats_;
+  Activity activity_;
+  bool holds_instructions_ = false;
+  bool moved_instruction_ = false;
 
   uint32_t dispatch_prioritized_ = 0;
   uint32_t schedule_prioritized_ = 0;

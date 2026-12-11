@@ -69,6 +69,11 @@ Config:override({ system = { trace = { stats = { period_cycles = 1000 } } } })
 Config:validate()
 Config.system.trace.stats.period = 1
 assert(not pcall(function() Config:validate() end), "unknown sampling option accepted")
+Config.system.trace.stats.period = nil
+local gate = { [2] = "SM*.PipelinedCore.active_cycles" }
+Config:override({ system = { trace = { stats_jsonl = { path = "series.jsonl", gate = gate } } } })
+assert(not pcall(function() Config:validate() end), "a gate with a hole was accepted")
+Config:override({ system = { trace = { stats_jsonl = false } } })
 Config:override({ system = { trace = { stats = false } } })
 Config:validate()
 

@@ -21,6 +21,7 @@
 #include "cores/pipelined/stats.h"
 #include "cores/warp_mask.h"
 #include "konata/konata.h"
+#include "utils/activity.h"
 
 namespace simtix::pipelined {
 
@@ -69,6 +70,7 @@ class Frontend : public sc_module {
         pending_edge_producer_id_(num_warps_, 0),
         pending_edge_target_wpc_(num_warps_, 0),
         ibuffer_("ibuffer") {
+    core_->stats()->add_sub_group(&stats_);
     ibuffer_.init(param.num_warps, [this](const char *name, size_t id) {
       return new IBuffer(name, fetch_width_ * 3);
     });
@@ -159,10 +161,21 @@ class Frontend : public sc_module {
   friend class FrontendTester;
 
   void Tick() {
+    tick_ = {};
+    // Reads of the previous cycle have marked their warps by now; PCGen
+    // clears the marks again.
+    tick_.ibuffer_drained = issuing_warps_.or_reduce() == 1;
     Broadcast();
     Decode();
     Fetch();
     PCGen();
+    RecordActivity();
+  }
+
+  void RecordActivity() {
+    stats_.fetch.Record(tick_.fetch_has_work, tick_.fetch_moved);
+    stats_.decode.Record(tick_.decode_has_work, tick_.decode_moved);
+    stats_.ibuffer.Record(tick_.ibuffer_holds, tick_.ibuffer_drained);
   }
 
   void PCGen();
@@ -276,6 +289,46 @@ class Frontend : public sc_module {
   std::vector<uint64_t> pending_edge_target_wpc_;
 
   sc_vector<IBuffer> ibuffer_;
+
+  // What each stage saw and did in the current tick.
+  struct TickActivity {
+    bool fetch_has_work = false;
+    bool fetch_moved = false;
+    bool decode_has_work = false;
+    bool decode_moved = false;
+    bool ibuffer_holds = false;
+    bool ibuffer_drained = false;
+  } tick_;
+
+  struct Stats : lv::stats::Group {
+    Stats()
+        : Group("frontend"),
+          activity("activity"),
+          fetch("fetch"),
+          decode("decode"),
+          ibuffer("ibuffer"),
+          LV_STAT(ibuffer_occupancy_sum,
+                  "Sum over cycles of the instructions held in the I-buffers "
+                  "of active warps"),
+          LV_STAT(ibuffer_warp_cycles,
+                  "Sum over cycles of the active warps whose I-buffers were "
+                  "counted") {
+      for (auto *stage : {&fetch, &decode, &ibuffer}) {
+        activity.add_sub_group(stage);
+      }
+      add_sub_group(&activity);
+    }
+    // Fetch covers PC generation through the fetched group's arrival, so it
+    // is blocked while waiting for instruction memory. The I-buffers are busy
+    // when an instruction left one of them, blocked while they hold
+    // instructions and none left, and idle when every one is empty.
+    lv::stats::Group activity;
+    Activity fetch;
+    Activity decode;
+    Activity ibuffer;
+    Metric ibuffer_occupancy_sum;
+    Metric ibuffer_warp_cycles;
+  } stats_;
 };
 
 }  // namespace simtix::pipelined

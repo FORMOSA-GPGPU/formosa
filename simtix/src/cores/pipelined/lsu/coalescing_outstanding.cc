@@ -227,19 +227,19 @@ void CoalescingOutstandingLsu::IssueMemReq() {
       wait(slot_available_event_);
     }
 
-    Packet *packet = lsu_req->get();
+    Packet *packet = AcceptRequest();
 
     // A fence is a drain in the existing ordered memory stream. It has no
     // transaction of its own, and no younger request is accepted until done.
     if (HasFlag(packet->flag, ExecFlag::FENCE)) {
       while (in_flight_count_ > 0) wait(slot_available_event_);
-      lsu_resp->put(packet);
+      CompleteRequest(packet);
       continue;
     }
 
     // tmask all 0
     if (!packet->tmask.or_reduce()) {
-      lsu_resp->put(packet);
+      CompleteRequest(packet);
       continue;
     }
 
@@ -263,22 +263,21 @@ void CoalescingOutstandingLsu::IssueMemReq() {
       SetupAtomicTrans(slot, GetMemSize(packet->flag),
                        DecodeAtomicOp(packet->flag));
       for (uint32_t lane = 0; lane < num_lanes_; ++lane)
-        if (packet->tmask[lane] == 1)
-          dmem_port_.req_port->write(&slot.trans[lane]);
+        if (packet->tmask[lane] == 1) SendMemRequest(&slot.trans[lane]);
     } else {
       Coalesce(slot);
       SetupLineTrans(slot, HasFlag(packet->flag, ExecFlag::STORE)
                                ? tlm::TLM_WRITE_COMMAND
                                : tlm::TLM_READ_COMMAND);
       for (uint32_t req_id = 0; req_id < slot.total_reqs; ++req_id)
-        dmem_port_.req_port->write(&slot.trans[req_id]);
+        SendMemRequest(&slot.trans[req_id]);
     }
   }
 }
 
 void CoalescingOutstandingLsu::CollectMemResp() {
   for (;;) {
-    auto *resp = dmem_port_.resp_port->read();
+    auto *resp = ReceiveMemResponse();
     if (!resp->is_response_ok()) {
       LV_FATAL(
           "CoalescingOutstandingLsu received a failed memory response: "
@@ -314,7 +313,7 @@ void CoalescingOutstandingLsu::CollectMemResp() {
       }
       uint32_t slot_id = slot.slot_id;
       FreeSlot(slot_id);
-      lsu_resp->put(packet);
+      CompleteRequest(packet);
       if (is_atomic) barrier_state_ = BarrierState::kNone;
       slot_available_event_.notify();
     }

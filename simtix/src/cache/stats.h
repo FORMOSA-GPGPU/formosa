@@ -8,6 +8,8 @@
 
 #include <liblv/statistics.h>
 
+#include "utils/activity.h"
+
 namespace simtix::cache {
 
 /** Demand-request, cache-outcome, and MSHR-admission statistics. */
@@ -24,9 +26,16 @@ struct Stats : lv::stats::Group {
   Metric total_evictions;
   Formula<Integer> total_requests;
   Formula<Real> hit_rate;
+  // Busy when any request or response advanced this cycle; blocked while work
+  // is held and nothing did.
+  Activity activity;
+  Metric downstream_wait_cycles;
 
   explicit Stats(const char *name)
       : Group(name),
+        downstream_wait_cycles(
+            &activity, "downstream_wait_cycles",
+            "Blocked cycles with a request outstanding at the next memory"),
         LV_STAT(total_reads, "Total number of non-atomic read requests"),
         LV_STAT(total_writes, "Total number of non-atomic write requests"),
         LV_STAT(total_atomics, "Total number of atomic requests"),
@@ -45,6 +54,7 @@ struct Stats : lv::stats::Group {
         LV_STAT(hit_rate,
                 "The percentage of requests looked up in the tag array that "
                 "hit in the cache") {
+    add_sub_group(&activity);
     total_requests = total_cacheable_requests + total_non_cacheable_requests;
     hit_rate = (total_hits * 100.0) / (total_hits + total_misses);
   }

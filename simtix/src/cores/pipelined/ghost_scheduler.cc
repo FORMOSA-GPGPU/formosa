@@ -50,6 +50,7 @@ GhostScheduler::GhostScheduler(const sc_module_name &name,
     }
     warps_[get_local_wid(wid)].scoreboard_changed = true;
   });
+  stats_.add_sub_group(&activity_);
   core_->stats_group().add_sub_group(&stats_);
   issue_ports_.reserve(num_local_warps_);
   for (uint32_t local_wid = 0; local_wid < num_local_warps_; ++local_wid) {
@@ -148,6 +149,7 @@ void GhostScheduler::CollectStateChanges() {
     }
 
     has_active_warp = true;
+    holds_instructions_ |= from_frontend[local_wid]->nb_can_peek();
     RecordWarpStats(local_wid);
   }
 
@@ -199,6 +201,7 @@ void GhostScheduler::RecordWarpStats(uint32_t local_wid) {
 
   stats_.active_warp_cycles++;
   stats_.isb_occupancy_sum += isb_occupancy;
+  holds_instructions_ |= isb_occupancy > 0;
   stats_.control_pending_warp_cycles += warp.control_pending;
   stats_.itab_update_pending_warp_cycles += warp.update_pending;
 
@@ -286,6 +289,7 @@ void GhostScheduler::DispatchToIssueBuffer() {
     }
 
     has_dispatched = true;
+    moved_instruction_ = true;
     stats_.dispatch_counts++;
 
     if (!first_dispatched_warp) {
@@ -646,6 +650,7 @@ bool GhostScheduler::GetIssueCandidate(uint32_t local_wid, Packet *&packet) {
   packet = nullptr;
   if (auto slot = SelectIssueSlot(local_wid)) {
     packet = ReleaseIssueBufferEntry(local_wid, *slot);
+    moved_instruction_ |= packet != nullptr;
     return packet != nullptr;
   }
 

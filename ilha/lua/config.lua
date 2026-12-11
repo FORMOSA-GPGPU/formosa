@@ -47,6 +47,11 @@ local SystemConfig = {
     -- Interval counter tracks. false also disables sampling from an earlier override.
     ---@type false|stats.Sampler.Param
     stats = false,
+    -- The same intervals as JSON Lines: { path, gate? }, where gate lists
+    -- patterns of statistics of which one must change for an interval to be
+    -- written. Needs stats; false writes none.
+    ---@type false|{ path: string, gate?: string[] }
+    stats_jsonl = false,
   },
 }
 -- Each primary miss reserves a victim slot, so fewer slots cap MSHR use.
@@ -180,7 +185,7 @@ function SystemConfig:validate()
   )
   assert(self.threads_per_warp > 0 and self.warps_per_core > 0)
   for name, enabled in pairs(self.trace) do
-    if name ~= "stats" then
+    if name ~= "stats" and name ~= "stats_jsonl" then
       assert(type(enabled) == "boolean", "system.trace." .. name .. " must be a boolean")
     end
   end
@@ -188,6 +193,12 @@ function SystemConfig:validate()
   if sampling ~= false then
     assert(type(sampling) == "table", "system.trace.stats must be false or a table")
     stats.Sampler.validate(sampling)
+  end
+  local jsonl = self.trace.stats_jsonl
+  if jsonl ~= false then
+    assert(type(jsonl) == "table", "system.trace.stats_jsonl must be false or a table")
+    assert(sampling ~= false, "system.trace.stats_jsonl needs system.trace.stats")
+    stats.JsonLinesSink.validate(jsonl)
   end
   local group_size = self:effective_stack_remap_group_size()
   assert(is_power_of_two(group_size), "system.stack_remap_group_size must be a power of two")

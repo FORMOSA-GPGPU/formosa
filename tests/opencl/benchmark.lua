@@ -46,13 +46,20 @@ function run(target, opt)
     opt.sm,
   }
   if opt.config then table.join2(argv, { "--config", opt.config }) end
+  local envs = { POCL_CACHE_DIR = path.join(output, "pocl-cache") }
+  -- perf --insight: the statistics over time, next to this case's stats.toml.
+  if perf and perf.insight then
+    table.join2(argv, { "--system-config", path.join(os.scriptdir(), "insight.lua") })
+    envs.FORMOSA_STATS_SERIES = path.join(output, "stats.forsight.jsonl")
+    envs.FORMOSA_STATS_SERIES_PERIOD = tostring(perf.insight.period)
+  end
   table.join2(
     argv,
     perf and perf.runner_args or {},
     { "--", path.absolute(target:targetfile()) },
     opt.hostargs or {}
   )
-  opt.runenvs = table.join(opt.runenvs or {}, { POCL_CACHE_DIR = path.join(output, "pocl-cache") })
+  opt.runenvs = table.join(opt.runenvs or {}, envs)
   local binary = path.absolute(target:dep("lv"):targetfile())
   if opt.wrapper then
     argv = table.join(opt.wrapper, { "--", binary }, argv)

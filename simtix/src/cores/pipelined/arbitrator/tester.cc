@@ -94,6 +94,10 @@ class ArbitratorTester : public sc_module, private ToArbitratorIntf {
   }
 
   // Lua bindings
+  void unbound_output() {
+    for (auto &fifo : operand_collect_resps_) fifo.nb_unbound();
+  }
+
   void arbitrator_init(uint32_t i, sol::function arbitrator_init) {
     arbitrator_inits_.at(i) = std::move(arbitrator_init);
   }
@@ -399,6 +403,8 @@ LV_BINDING(simtix, ArbitratorTester)
                              lv::lua_type(
                                  "fun(name: string): simtix.ArbitratorIntf"))),
         lv::doc("Register an arbitrator factory for one subcore"))
+    .method("unbound_output", &ArbitratorTester::unbound_output,
+            lv::doc("Let collected packets always fit in the output"))
     .method("test", &ArbitratorTester::test, lv::params("seed", "count"),
             lv::doc("Run the arbitrator test"))
     .property("clock", &ArbitratorTester::set_clock, lv::doc("SystemC clock"));

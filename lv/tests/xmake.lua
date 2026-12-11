@@ -115,9 +115,14 @@ end)
 
 target("lv-stats-sampler-test", function()
   set_kind("binary")
-  add_files("unit/stats_sampler.cc", "../src/lv/bindings/stats/sampler.cc")
+  add_files(
+    "unit/stats_sampler.cc",
+    "unit/stats_json_lines_sink.cc",
+    "../src/lv/bindings/stats/sampler.cc",
+    "../src/lv/bindings/stats/json_lines_sink.cc"
+  )
   add_deps("liblv")
-  for _, scenario in ipairs({ "boundaries", "stop", "finite", "allocations" }) do
+  for _, scenario in ipairs({ "boundaries", "stop", "finite", "allocations", "jsonl_allocations" }) do
     add_tests(scenario, { runargs = { scenario }, run_timeout = 30000 })
   end
   for _, kind in ipairs({ "get", "sub_group", "select" }) do

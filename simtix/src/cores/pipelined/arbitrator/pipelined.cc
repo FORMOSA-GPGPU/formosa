@@ -6,6 +6,7 @@
 
 #include <liblv/binding.h>
 
+#include <algorithm>
 #include <numeric>
 
 #define WITH_TRACER(code)            \
@@ -90,6 +91,9 @@ PipelinedArbitrator::PipelinedArbitrator(const sc_module_name &name,
         std::make_unique<ScalarRegFile>(p.num_warps / pp.num_subcores);
   }
 
+  read_cu_progressed_.assign(pp.num_read_collect_units, 0);
+  bank_wrote_.assign(pp.num_regfile_banks, 0);
+
   SC_METHOD(Tick);
   sensitive << clock.pos();
   dont_initialize();
@@ -156,6 +160,7 @@ void PipelinedArbitrator::AllocateReadCollectUnit() {
 
   auto &cu = read_collect_units_[cu_id];
   cu.Allocate(packet);
+  read_cu_progressed_[cu_id] = 1;
   LV_TRACE_BEGIN(rcu_tracks_[cu_id], "Arbitrator", "Arbitrate",
                  LV_TRACE_ARG("unique_id", packet->unique_id),
                  LV_TRACE_ARG("wid", packet->wid),
@@ -341,8 +346,12 @@ void PipelinedArbitrator::ArbitrateRequests() {
 
       if (is_write) {
         write_collect_units_[cu_id].SetReady(op_pos);
+        // Only a shared port can be taken from a read by a write; separate
+        // write ports leave the read ports to the reads.
+        if (num_shared_ports_) bank_wrote_[bank] = 1;
       } else {
         read_collect_units_[cu_id].SetReady(op_pos);
+        read_cu_progressed_[cu_id] = 1;
       }
 
       Packet *packet = is_write ? write_collect_units_[cu_id].packet()
@@ -396,8 +405,8 @@ void PipelinedArbitrator::ArbitrateRequests() {
 }
 
 void PipelinedArbitrator::ForwardReadPacket() {
-  if (!operand_collect_resp->nb_can_put() ||
-      working_read_collect_unit_ids_.empty()) {
+  read_output_full_ = !operand_collect_resp->nb_can_put();
+  if (read_output_full_ || working_read_collect_unit_ids_.empty()) {
     return;
   }
 
@@ -463,6 +472,43 @@ void PipelinedArbitrator::Tick() {
 
   AllocateReadCollectUnit();
   AllocateWriteCollectUnit();
+
+  RecordReadCollectUnits();
+}
+
+void PipelinedArbitrator::RecordReadCollectUnits() {
+  stats_.read_cu_cycles += read_collect_units_.size();
+  for (const uint32_t cu_id : working_read_collect_unit_ids_) {
+    if (read_cu_progressed_[cu_id]) {
+      stats_.read_cu_busy_cycles++;
+    } else if (read_collect_units_[cu_id].IsReady()) {
+      // Collected before this tick and still here. Units leave in allocation
+      // order, so with the output free an older unit held this one back,
+      // whether that unit was forwarded or is still collecting.
+      if (read_output_full_) {
+        stats_.read_cu_backpressure_cycles++;
+      } else {
+        stats_.read_cu_forward_wait_cycles++;
+      }
+    } else {
+      // No operand was read. Count a write holding a shared port of a bank
+      // this unit waits for apart from other reads. With more than one shared
+      // port, an older read may still have taken the port without the write.
+      const bool lost_to_write =
+          std::any_of(read_req_buf_->begin(), read_req_buf_->end(),
+                      [&](const Request &req) {
+                        return !req.is_write && req.cu_id == cu_id &&
+                               bank_wrote_[req.req_bank];
+                      });
+      if (lost_to_write) {
+        stats_.read_cu_write_contention_cycles++;
+      } else {
+        stats_.read_cu_read_contention_cycles++;
+      }
+    }
+  }
+  std::fill(read_cu_progressed_.begin(), read_cu_progressed_.end(), 0);
+  std::fill(bank_wrote_.begin(), bank_wrote_.end(), 0);
 }
 
 #undef WITH_TRACER

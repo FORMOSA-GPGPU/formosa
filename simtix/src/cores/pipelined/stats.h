@@ -79,6 +79,9 @@ inline FlushReason AttributeBroadcastReject(uint64_t wpc, uint64_t next_pc,
 struct Stats : public BaseCore::Stats {
   Metric active_cycles;
   Formula<Real> ipc;
+  Metric dispatched_warp_cycles;
+  Metric warp_cycles;
+  Formula<Real> warp_utilization;
 
   // Frontend
   Metric fetch_due_to_starving;
@@ -165,6 +168,12 @@ struct Stats : public BaseCore::Stats {
       : BaseCore::Stats(name, param),
         LV_STAT(active_cycles, "Number of active cycles"),
         LV_STAT(ipc, "Number of warp instructions per cycle"),
+        LV_STAT(dispatched_warp_cycles,
+                "Sum over cycles of warps holding a dispatched work group, "
+                "i.e. not idle"),
+        LV_STAT(warp_cycles, "Sum over cycles of the warps the core provides"),
+        LV_STAT(warp_utilization,
+                "Fraction of the core's warps holding a dispatched work group"),
         LV_STAT(scheduler_cycles, "Number of backend scheduler cycles"),
         LV_STAT(issue_cycles, "Number of backend issue cycles"),
         LV_STAT(no_ready_warp_stall_cycles,
@@ -350,6 +359,7 @@ struct Stats : public BaseCore::Stats {
         LV_STAT(avg_non_stack_store_instr_time,
                 "Average execution time of non-stack store instructions (ns)") {
     ipc = total_instret / active_cycles;
+    warp_utilization = dispatched_warp_cycles / warp_cycles;
     fetch_requests = fetch_due_to_starving + fetch_due_to_issuing;
     avg_ready_warps = ready_warp_count_sum / scheduler_cycles;
     issue_rate = issue_cycles / scheduler_cycles;

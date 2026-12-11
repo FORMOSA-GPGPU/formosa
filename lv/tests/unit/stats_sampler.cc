@@ -5,6 +5,8 @@
 // Checks where stats.Sampler places its interval boundaries. Lua builds the
 // samplers, as ilha does, and C++ sinks record what they receive.
 
+#include "stats_sampler.h"
+
 #include <liblv/binding.h>
 #include <liblv/log.h>
 #include <liblv/statistics.h>
@@ -15,6 +17,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <exception>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -282,9 +285,7 @@ struct ReadingSink : lv::stats::Sink {
 
 // Every interval reuses the storage the sampler set up when it started, also
 // when an integer formula divides by zero and when a sink looks a statistic
-// up in the interval. SystemC calls stage callbacks in
-// registration order, so two switches around the sampler's callback count
-// only what sampling allocates.
+// up in the interval.
 void check_allocations() {
   sc_clock clock("clock", 10, SC_NS);
   Ticker ticker("ticker");
@@ -298,16 +299,13 @@ void check_allocations() {
   root.add_formula<Integer>("per_idle", "", (ticker.edges + 1) / idle);
   root.add_formula<Real>("per_edge", "", ticker.deltas / ticker.edges);
   auto sink = std::make_shared<ReadingSink>();
-  CountingSwitch on(true);
-  CountingSwitch off(false);
-  sc_core::sc_register_stage_callback(on, sc_core::SC_PRE_TIMESTEP);
-  make_sampler("sampled", root, clock, 1,
-               R"({"PipelinedCore.edges", "per_idle", "per_edge"})", sink);
-  sc_core::sc_register_stage_callback(off, sc_core::SC_PRE_TIMESTEP);
-  sc_start(200, SC_NS);
-  counting = false;
-  sc_core::sc_unregister_stage_callback(on, sc_core::SC_PRE_TIMESTEP);
-  sc_core::sc_unregister_stage_callback(off, sc_core::SC_PRE_TIMESTEP);
+  const std::size_t allocated = stats_test::count_sampling_allocations(
+      [&] {
+        make_sampler("sampled", root, clock, 1,
+                     R"({"PipelinedCore.edges", "per_idle", "per_edge"})",
+                     sink);
+      },
+      sc_time(200, SC_NS));
   if (sink->samples < 19) {
     LV_FATAL("Expected a sample every cycle, got {} in 20 cycles",
              sink->samples);
@@ -316,8 +314,8 @@ void check_allocations() {
     LV_FATAL("The formula over zero did not give NaN");
   if (sink->mismatches != 0)
     LV_FATAL("{} lookups read another interval", sink->mismatches);
-  if (allocations != 0) {
-    LV_FATAL("{} samples allocated {} times", sink->samples, allocations);
+  if (allocated != 0) {
+    LV_FATAL("{} samples allocated {} times", sink->samples, allocated);
   }
   run("sampled:stop()");
 }
@@ -364,6 +362,23 @@ void check_kept(const std::string &kind) {
 }
 }  // namespace
 
+// SystemC calls stage callbacks in registration order, so two switches around
+// the samplers' callbacks count only what sampling allocates.
+std::size_t stats_test::count_sampling_allocations(
+    const std::function<void()> &start, sc_time duration) {
+  CountingSwitch on(true);
+  CountingSwitch off(false);
+  allocations = 0;
+  sc_core::sc_register_stage_callback(on, sc_core::SC_PRE_TIMESTEP);
+  start();
+  sc_core::sc_register_stage_callback(off, sc_core::SC_PRE_TIMESTEP);
+  sc_start(duration);
+  counting = false;
+  sc_core::sc_unregister_stage_callback(on, sc_core::SC_PRE_TIMESTEP);
+  sc_core::sc_unregister_stage_callback(off, sc_core::SC_PRE_TIMESTEP);
+  return allocations;
+}
+
 int sc_main(int argc, char *argv[]) {
   const std::string scenario = argc > 1 ? argv[1] : "";
   try {
@@ -375,6 +390,8 @@ int sc_main(int argc, char *argv[]) {
       check_finite();
     } else if (scenario == "allocations") {
       check_allocations();
+    } else if (scenario == "jsonl_allocations") {
+      stats_test::check_jsonl_allocations();
     } else if (scenario.rfind("kept_", 0) == 0) {
       check_kept(scenario.substr(5));
     } else {

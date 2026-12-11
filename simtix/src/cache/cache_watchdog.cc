@@ -20,6 +20,7 @@ void Cache::LogRepeatedStall(const char *reason, uint64_t *counter) {
 }
 
 void Cache::BeginDeadlockWatchdogTick() {
+  tick_progressed_ = false;
   if (!deadlock_watchdog_.enabled) {
     return;
   }
@@ -28,6 +29,7 @@ void Cache::BeginDeadlockWatchdogTick() {
 }
 
 void Cache::MarkProgress(const char *reason) {
+  tick_progressed_ = true;
   if (!deadlock_watchdog_.enabled) {
     return;
   }
@@ -133,6 +135,15 @@ bool Cache::WatchdogSnapshotsEqual(const WatchdogSnapshot &lhs,
          lhs.cmd_phase == rhs.cmd_phase && lhs.cmd_active == rhs.cmd_active &&
          lhs.cmd_scan_address == rhs.cmd_scan_address &&
          lhs.cmd_scan_index == rhs.cmd_scan_index;
+}
+
+void Cache::RecordActivity() {
+  const bool has_work =
+      tick_progressed_ || HasWatchdogPendingWork(MakeWatchdogSnapshot());
+  stats_.activity.Record(has_work, tick_progressed_);
+  if (!tick_progressed_ && !mem_inflight_packets_.empty()) {
+    stats_.downstream_wait_cycles++;
+  }
 }
 
 void Cache::CheckDeadlockWatchdog() {

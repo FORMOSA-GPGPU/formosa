@@ -9,7 +9,9 @@
 namespace simtix {
 namespace pipelined {
 
-LV_BINDING(simtix, ArbitratorIntf);
+LV_BINDING(simtix, ArbitratorIntf)
+    .method("stats", &ArbitratorIntf::stats,
+            lv::doc("Statistics group, or nil without statistics"));
 
 }
 }  // namespace simtix

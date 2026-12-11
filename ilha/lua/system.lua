@@ -406,6 +406,8 @@ function System.new(name, config, opts)
   if system.trace.stats then
     self._sampler = stats.Sampler(self.stats, self._clock, system.trace.stats)
     self._sampler:add_sink(trace.CounterSink())
+    local jsonl = system.trace.stats_jsonl
+    if jsonl then self._sampler:add_sink(stats.JsonLinesSink(self._clock, jsonl)) end
   end
 
   return self

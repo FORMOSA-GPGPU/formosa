@@ -353,6 +353,15 @@ class PipelinedArbitrator : public ArbitratorIntf {
   std::vector<uint32_t> port_utilized_;
   std::unique_ptr<ScalarRegFile> scalar_regfile_;
 
+  // Classifies every read collect unit for the tick that just ran.
+  void RecordReadCollectUnits();
+  // This tick: read collect units allocated or granted an operand, banks whose
+  // shared port served a write, and whether the output was full when this
+  // tick forwarded.
+  std::vector<uint8_t> read_cu_progressed_;
+  std::vector<uint8_t> bank_wrote_;
+  bool read_output_full_ = false;
+
   struct Stats : lv::stats::Group {
     Metric rf_read_reqs;
     Metric rf_write_reqs;
@@ -368,6 +377,15 @@ class PipelinedArbitrator : public ArbitratorIntf {
     Metric operand_collected_instrs;
     Metric scalarizable_instrs;
     Formula<Real> scalarizable_instr_ratio;
+    // Read collect unit occupancy, in unit-cycles: every unit adds one per
+    // cycle to the capacity and, while it holds a packet, to exactly one of
+    // the five states below.
+    Metric read_cu_cycles;
+    Metric read_cu_busy_cycles;
+    Metric read_cu_read_contention_cycles;
+    Metric read_cu_write_contention_cycles;
+    Metric read_cu_backpressure_cycles;
+    Metric read_cu_forward_wait_cycles;
 
     Stats(const char *name)
         : Group(name),
@@ -391,7 +409,20 @@ class PipelinedArbitrator : public ArbitratorIntf {
           LV_STAT(scalarizable_instrs,
                   "Number of instructions executable by the scalar unit"),
           LV_STAT(scalarizable_instr_ratio,
-                  "Ratio of instructions executable by the scalar unit") {
+                  "Ratio of instructions executable by the scalar unit"),
+          LV_STAT(read_cu_cycles, "Read collect units times cycles"),
+          LV_STAT(read_cu_busy_cycles,
+                  "Unit-cycles allocating a packet or reading an operand"),
+          LV_STAT(read_cu_read_contention_cycles,
+                  "Unit-cycles reading nothing: ports taken by other reads"),
+          LV_STAT(read_cu_write_contention_cycles,
+                  "Unit-cycles reading nothing while a write held a shared "
+                  "port of a bank the unit waits for"),
+          LV_STAT(read_cu_backpressure_cycles,
+                  "Unit-cycles holding a collected packet: output full"),
+          LV_STAT(read_cu_forward_wait_cycles,
+                  "Unit-cycles holding a collected packet: output free, "
+                  "an older unit goes first") {
       rf_total_reqs = rf_read_reqs + rf_write_reqs;
       rf_read_conflict_ratio = rf_read_conflicts / rf_read_reqs;
       rf_write_conflict_ratio = rf_write_conflicts / rf_write_reqs;

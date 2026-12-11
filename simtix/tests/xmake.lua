@@ -131,6 +131,26 @@ target("lv", function()
       end
     end
   end
+  -- With one read port, younger units often finish collecting first.
+  core("pipelined_arbitrator/in_order_wait", "arbitrator", {
+    "--num-warps",
+    "16",
+    "--num-subcores",
+    "1",
+    "--num-read-collect-units",
+    "2",
+    "--num-regfile-banks",
+    "2",
+    "--num-read-ports",
+    "1",
+    "--total-issued",
+    "1000",
+    "--arbitrator",
+    "pipelined",
+    "--seed",
+    "1",
+    "--unbounded-output",
+  })
   for _, lsu in ipairs({ "simple", "coalescing_outstanding" }) do
     for _, lanes in ipairs({ 4, 8, 32, 64 }) do
       core(

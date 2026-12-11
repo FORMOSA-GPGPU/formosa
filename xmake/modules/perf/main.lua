@@ -61,23 +61,42 @@ function run()
       os.execv(path.absolute(path.join(config.builddir(), "bin/run_opencl.lua")), runner_args)
       return
     end
+    local insight = nil
+    if option.get("insight") then
+      local period = tonumber(option.get("insight-period"))
+      assert(
+        period and period > 0 and period % 1 == 0,
+        "--insight-period must be a positive integer"
+      )
+      insight = { period = period }
+    end
     for _, arg in ipairs(runner_args) do
       local key = arg:match("^[^=]+")
       assert(
         arg ~= "--" and key ~= "--stats" and key ~= "--trace" and not arg:match("^%-[st]"),
         "Perf manages --stats, --trace and host arguments per case"
       )
+      assert(
+        not (insight and key == "--system-config"),
+        "--insight supplies its own --system-config"
+      )
     end
     local out = path.absolute(option.get("out"))
     os.mkdir(out)
-    for _, pattern in ipairs({ "**/stats.toml", "**/case.json", "cases.json", "result.json" }) do
+    for _, pattern in ipairs({
+      "**/stats.toml",
+      "**/stats.forsight.jsonl",
+      "**/case.json",
+      "cases.json",
+      "result.json",
+    }) do
       for _, filename in ipairs(os.files(path.join(out, pattern))) do
         os.rm(filename)
       end
     end
     local context = os.tmpfile() .. ".json"
     json.mark_as_array(runner_args)
-    json.savefile(context, { out = out, runner_args = runner_args })
+    json.savefile(context, { out = out, runner_args = runner_args, insight = insight })
     local previous = os.getenv("FORMOSA_OPENCL_PERF")
     local started = os.mclock()
     try({

@@ -9,7 +9,20 @@
 namespace simtix::pipelined {
 
 Lsu::Lsu(const sc_module_name &name)
-    : sc_module(name), dmem_port_("dmem_port") {}
+    : sc_module(name), dmem_port_("dmem_port"), stats_(name) {
+  stats_.add_sub_group(&activity_);
+  SC_METHOD(RecordActivity);
+  sensitive << clock.pos();
+  dont_initialize();
+}
+
+void Lsu::RecordActivity() {
+  const bool has_work =
+      in_flight_packets_ > 0 || lsu_req->used() > 0 || lsu_resp->used() > 0;
+  activity_.Record(has_work, progressed_);
+  progressed_ = false;
+  RecordCycle();
+}
 
 void Lsu::RequestWriteAck(tlm::tlm_generic_payload &trans,
                           WriteAckExtension &ext, uint32_t wid) {

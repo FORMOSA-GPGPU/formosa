@@ -44,7 +44,7 @@ void SimpleLsu::SetupAtomicTrans(uint32_t len, AtomicExtension::Op op) {
 
 void SimpleLsu::HandleProc() {
   for (;;) {
-    packet_ = lsu_req->get();
+    packet_ = AcceptRequest();
     auto flag = packet_->flag;
 
     if (HasFlag(flag, ExecFlag::ATOMIC)) {
@@ -70,7 +70,7 @@ void SimpleLsu::HandleProc() {
       wait(done_issuing_mem_req_ & done_collecting_mem_resp_);
     }
 
-    lsu_resp->put(packet_);
+    CompleteRequest(packet_);
   }
 }
 
@@ -79,7 +79,7 @@ void SimpleLsu::IssueMemReq() {
     wait(start_issuing_mem_req_);
     for (uint32_t i = 0; i < num_lanes_; ++i) {
       if (packet_->tmask[i] == 1) {
-        dmem_port_.req_port->write(&trans_[i]);
+        SendMemRequest(&trans_[i]);
       }
     }
     done_issuing_mem_req_.notify();
@@ -91,7 +91,7 @@ void SimpleLsu::CollectMemResp() {
     wait(start_collecting_mem_resp_);
     for (uint32_t i = 0; i < num_lanes_; ++i) {
       if (packet_->tmask[i] == 1) {
-        auto *resp = dmem_port_.resp_port->read();
+        auto *resp = ReceiveMemResponse();
         assert(resp->is_response_ok());
         CountPendingWriteAck(*resp, *packet_);
       }

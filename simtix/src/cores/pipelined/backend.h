@@ -28,6 +28,7 @@
 #include "cores/warp_lane_state.h"
 #include "cores/warp_mask.h"
 #include "konata/konata.h"
+#include "utils/activity.h"
 #include "utils/delay_queue.h"
 
 namespace simtix::pipelined {
@@ -204,6 +205,8 @@ class Backend : public sc_module {
  private:
   void Tick() {
     issue_suppressed_warps_ = 0;
+    tick_ = {};
+    ObserveOperandCollect();
     ProcessPendingAborts();
     ProcessPendingExceptions();
     ProcessWarpStates();
@@ -213,6 +216,7 @@ class Backend : public sc_module {
     Execute2();
     Execute1();
     Issue();
+    RecordActivity();
   }
 
   void Issue();
@@ -226,6 +230,13 @@ class Backend : public sc_module {
   void KonataRetire();
   bool WritesPerformed(uint32_t local_wid) const;
   void CheckWriteAckBalance(uint32_t local_wid) const;
+
+  // The operand collector is a replaceable module, so its activity is derived
+  // from the packets entering and leaving it rather than from its internals.
+  void ObserveOperandCollect();
+  void RecordActivity();
+  bool PutToFunctionUnit(uint32_t fuid, tlm::tlm_fifo<Packet *> *req_q,
+                         Packet *packet);
 
   void UpdateReadyWarps();
   void UpdatePC(Packet *packet);
@@ -271,11 +282,35 @@ class Backend : public sc_module {
   tlm::tlm_fifo<Packet *> SC_NAMED(lsu_resp_q_, 2);
 
   // Function units for writeback arbitration
+  enum FunctionUnit : uint32_t { kAlu, kMdu, kFpu, kLsu, kNumFunctionUnits };
   uint32_t prioritized_fu_ = 0;
   std::vector<tlm::tlm_fifo<Packet *> *> fus_{&alu_resp_q_, &mdu_resp_q_,
                                               &fpu_resp_q_, &lsu_resp_q_};
 
   const std::optional<size_t> max_inflight_mem_override_;
+
+  // What each stage saw and did in the current tick; see RecordActivity.
+  struct TickActivity {
+    bool issue_has_work = false;
+    bool issued = false;
+    bool collect_had_work = false;
+    bool collected = false;
+    bool execute1_has_work = false;
+    bool execute1_moved = false;
+    bool execute2_has_work = false;
+    bool execute2_moved = false;
+    bool fu_had_work[kNumFunctionUnits] = {};
+    bool fu_result_ready[kNumFunctionUnits] = {};
+    bool fu_result_taken[kNumFunctionUnits] = {};
+    bool writeback_moved = false;
+  } tick_;
+  // Packets issued but not yet delivered to Execute1, and Execute1 queue
+  // occupancy after this tick's read, to detect the collector's deliveries.
+  uint32_t collect_in_flight_ = 0;
+  int execute1_q_used_ = 0;
+  // Packets inside each function unit.
+  uint32_t fu_in_flight_[kNumFunctionUnits] = {};
+
   Scoreboard scoreboard_;
   std::shared_ptr<WarpSched> sched_;
   std::shared_ptr<ArbitratorIntf> arbitrator_;
@@ -316,7 +351,35 @@ class Backend : public sc_module {
   sc_bv_base issue_suppressed_warps_;
 
   struct Stats : lv::stats::Group {
-    explicit Stats(const char *name) : Group(name) {}
+    explicit Stats(const char *name)
+        : Group(name),
+          activity("activity"),
+          issue("issue"),
+          collect("collect"),
+          execute1("execute1"),
+          execute2("execute2"),
+          alu("alu"),
+          mdu("mdu"),
+          fpu("fpu"),
+          writeback("writeback") {
+      for (auto *stage : {&issue, &collect, &execute1, &execute2, &alu, &mdu,
+                          &fpu, &writeback}) {
+        activity.add_sub_group(stage);
+      }
+      add_sub_group(&activity);
+    }
+    // Per-stage activity. A function unit computing a result is busy; it is
+    // blocked only while a finished result waits for writeback. The LSU
+    // reports its own activity.
+    lv::stats::Group activity;
+    Activity issue;
+    Activity collect;
+    Activity execute1;
+    Activity execute2;
+    Activity alu;
+    Activity mdu;
+    Activity fpu;
+    Activity writeback;
   } mutable stats_;
 };
 }  // namespace simtix::pipelined

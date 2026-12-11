@@ -316,6 +316,7 @@ void Cache::Tick() {
   AcceptCoreRequest();
   AcceptMemResponse();
   CheckDeadlockWatchdog();
+  RecordActivity();
 }
 
 /**

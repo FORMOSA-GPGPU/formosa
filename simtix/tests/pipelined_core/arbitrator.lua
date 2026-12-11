@@ -31,6 +31,7 @@ parser:option("--num-write-ports", "Number of write ports"):default(1):convert(t
 parser:option("--arbitrator", "The arbitrator to test"):default("simple")
 parser:option("--arbitrator-config", "The arbitrator specific config to test"):default("Baseline")
 parser:option("--seed", "Random seed"):default(os.time()):convert(tonumber)
+parser:flag("--unbounded-output", "Never fill the output of collected packets")
 
 local args = parser:parse({ ... })
 
@@ -57,6 +58,7 @@ local pipe_param = {
 
 local clock = sc.clock("clock", 10, sc.time_unit.NS)
 local tester = simtix.ArbitratorTester("tester", param, pipe_param)
+local arbitrators = {}
 for i = 0, NUM_SUBCORES - 1 do
   tester:arbitrator_init(i, function(name)
     if args.arbitrator == "simple" then
@@ -72,10 +74,32 @@ for i = 0, NUM_SUBCORES - 1 do
         num_write_ports = NUM_WRITE_PORTS,
         rf_arch = ARBITRATOR_CONFIG,
       }
-      return simtix.PipelinedArbitrator(name, param, arbitrator_param)
+      arbitrators[#arbitrators + 1] = simtix.PipelinedArbitrator(name, param, arbitrator_param)
+      return arbitrators[#arbitrators]
     end
   end)
 end
 tester.clock = clock
+if args.unbounded_output then tester:unbound_output() end
 tester:test(args.seed, args.total_issued)
+
+local function value(group, name)
+  local record = group:dump_toml():match("%[[%w_.]*%." .. name .. "%]([^%[]*)")
+  local text = assert(record and record:match("\nval = ([^\n]+)"), "missing " .. name)
+  return tonumber(text)
+end
+
+-- A collected packet that waits while the output has room waits for an older
+-- unit, since units leave in allocation order; only a full output is
+-- backpressure.
+if args.unbounded_output then
+  local waited = 0
+  for _, arbitrator in ipairs(arbitrators) do
+    local stats = arbitrator:stats()
+    local backpressure = value(stats, "read_cu_backpressure_cycles")
+    assert(backpressure == 0, backpressure .. " backpressure cycles with room in the output")
+    waited = waited + value(stats, "read_cu_forward_wait_cycles")
+  end
+  assert(waited > 0, "no collected packet waited for an older unit")
+end
 lv.info("Pass!")
