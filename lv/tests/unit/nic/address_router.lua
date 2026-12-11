@@ -2,9 +2,16 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local missing = ({ ... })[1] == "missing"
+local function rejects(fn, expected)
+  local ok, message = pcall(fn)
+  assert(not ok, "invalid indexed binding unexpectedly succeeded")
+  if expected then assert(tostring(message):find(expected, 1, true), tostring(message)) end
+end
+
 local period = sc.time(1, sc.time_unit.NS)
 local clock = sc.clock("clock", period)
--- Deliberately unsorted: target binding order is Lua table order.
+-- Deliberately unsorted: output indices follow address-map table order.
 local xbar = nic.XBar("xbar", 3, {
   { addr = 0x3000ULL, size = 0x100ULL, subtract_start_addr = false },
   { addr = 0x1000, size = 0x100 },
@@ -16,8 +23,9 @@ local routers = {
     { addr = 0x80, size = 0x80, subtract_start_addr = false },
   }),
 }
-for _, router in ipairs(routers) do
-  xbar.mem_side = router.from
+-- Bind in reverse order: indices, not assignment order, select regions.
+for i = #routers, 1, -1 do
+  xbar.mem_side[i].target = routers[i].from
 end
 
 local memories = {}
@@ -25,9 +33,27 @@ for i = 1, 3 do
   memories[i] = simple.Memory("memory" .. i, { size = 0x100, latency = i * 3, fifo_size = 1 })
   memories[i].clock = clock
 end
-routers[1].to = memories[1].port
-routers[2].to = memories[2].port
-routers[2].to = memories[3].port
+
+-- Each getter returns an ordinary array; handles share the parent's slots.
+local low_outputs = routers[2].to
+assert(type(low_outputs) == "table" and #low_outputs == 2)
+for _, index in ipairs({ 0, -1, 1.5, math.huge, "1", 3 }) do
+  assert(low_outputs[index] == nil)
+end
+rejects(function() low_outputs[1].target = nil end, "target socket is required")
+rejects(function() low_outputs[1].target = false end)
+rejects(function() low_outputs[1].target = memories[2] end)
+-- Replacing a table element changes only that view, not the parent's bindings.
+low_outputs[2] = false
+routers[2].to[2].target = memories[3].port
+rejects(function() routers[2].to[2].target = memories[3].port end, "already bound")
+-- Ports borrow the module; keep routers alive while using their ports.
+local low_port = low_outputs[1]
+low_outputs = nil
+if not missing then low_port.target = memories[2].port end
+routers[1].to[1].target = memories[1].port
+rejects(function() xbar.mem_side[1].target = routers[1].from end, "already bound")
+rejects(function() routers[1].to = memories[1].port end)
 
 local initiators = {}
 for i = 1, 2 do
@@ -54,7 +80,13 @@ local function completed(count)
   error("timed out waiting for all responses")
 end
 
+if missing then
+  rejects(function() sc.start(sc.ZERO_TIME) end, "missing binding at index 1")
+  print("Missing indexed binding rejected")
+  return
+end
 sc.start(sc.ZERO_TIME)
+rejects(function() low_port.target = memories[2].port end, "before elaboration")
 for _, addr in ipairs({ 0x3000, 0x1000, 0x1080, 0x30ff, 0x107f, 0x10ff }) do
   assert(debugger:write_bytes(addr, { 0xab }) == 1)
   equal(debugger:read_bytes(addr, 1), { 0xab })

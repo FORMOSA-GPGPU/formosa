@@ -6,13 +6,8 @@
 
 #pragma once
 
-#include <systemc.h>
-
-// This shows C++ exception what()
-#define SOL_EXCEPTIONS_SAFE_PROPAGATION 1
-#define SOL_EXCEPTIONS_ALWAYS_UNSAFE 1
-
 #include <liblv/schema.h>
+#include <systemc.h>
 
 #include <chrono>
 #include <cstddef>
@@ -31,6 +26,14 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+// Sol's protect wrapper enables argument checks, but does not forward the
+// property trait. Preserve property dispatch when protecting both accessors.
+namespace sol {
+template <typename Getter, typename Setter>
+struct is_variable_binding<protect_t<property_wrapper<Getter, Setter>>>
+    : std::true_type {};
+}  // namespace sol
 
 namespace lv {
 
@@ -1146,7 +1149,10 @@ class BindingBuilder {
     if constexpr (std::is_member_object_pointer_v<std::decay_t<Accessor>>) {
       state_->usertype[name] = std::forward<Accessor>(accessor);
     } else {
-      state_->usertype[name] = sol::property(std::forward<Accessor>(accessor));
+      // Keep typed accessors checked in Release builds too. Invalid Lua
+      // values must fail before unchecked pointer conversion reaches C++.
+      state_->usertype[name] =
+          sol::protect(sol::property(std::forward<Accessor>(accessor)));
     }
     const auto metadata =
         binding_detail::ParseMetadata(std::forward<Meta>(meta)...);
@@ -1163,8 +1169,8 @@ class BindingBuilder {
             typename = std::enable_if_t<!binding_detail::is_metadata_v<Setter>>>
   BindingBuilder &property(const char *name, Getter &&getter, Setter &&setter,
                            Meta &&...meta) {
-    state_->usertype[name] = sol::property(std::forward<Getter>(getter),
-                                           std::forward<Setter>(setter));
+    state_->usertype[name] = sol::protect(sol::property(
+        std::forward<Getter>(getter), std::forward<Setter>(setter)));
     const auto metadata =
         binding_detail::ParseMetadata(std::forward<Meta>(meta)...);
     docgen::PropertyDoc doc;

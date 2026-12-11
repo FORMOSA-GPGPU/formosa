@@ -73,7 +73,8 @@ local Config = {
         write_hit_policy = "WriteThrough",
         mshr_entries = 8,
         -- Safe only while requests to one address stay in issue order until
-        -- served. The bank Mux, the SM Mux and fab_sys keep per-source order,
+        -- served. The bank and SM muxes preserve order; fab_sys preserves
+        -- it for overlapping ranges from the same source to the same target,
         -- and L2 keeps same-line order on its cached path (tag array, MSHR)
         -- and serializes same-line bypass requests because its overlap is off.
         allow_same_line_bypass_overlap = true,

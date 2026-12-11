@@ -9,6 +9,15 @@ target("simtix-decode-test", function()
   add_tests("test", { run_timeout = 30000 })
 end)
 
+target("simtix-fetch-entry-test", function()
+  set_kind("binary")
+  add_files("fetch_entry_test.cc")
+  add_deps("simtix", "catch2")
+  for _, core in ipairs({ "pipelined", "scalar" }) do
+    add_tests(core, { runargs = { "[" .. core .. "]" } })
+  end
+end)
+
 target("simtix-pipelined-abort-test", function()
   set_kind("binary")
   add_files("pipelined_core/abort_test.cc")

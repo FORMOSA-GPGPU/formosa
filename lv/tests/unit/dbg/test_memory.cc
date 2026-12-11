@@ -83,6 +83,7 @@ class TestMemory : public sc_module {
   }
 
   tlm_utils::simple_target_socket<TestMemory> *port() { return &socket_; }
+  sc_time last_arrival() const { return last_arrival_; }
   unsigned int transactions() const { return transactions_; }
   unsigned int dmi_requests() const { return dmi_requests_; }
 
@@ -118,6 +119,7 @@ class TestMemory : public sc_module {
 
   void Blocking(tlm::tlm_generic_payload &trans, sc_time &delay) {
     ++transactions_;
+    last_arrival_ = sc_time_stamp() + delay;
     const uint64_t addr = trans.get_address();
     const unsigned int length = trans.get_data_length();
     trans.set_dmi_allowed(false);
@@ -183,6 +185,7 @@ class TestMemory : public sc_module {
   Dmi dmi_ = Dmi::kReadWrite;
   std::optional<sol::safe_function> on_access_;
   std::vector<std::vector<unsigned char>> storages_;
+  sc_time last_arrival_;
   unsigned int transactions_ = 0;
   unsigned int dmi_requests_ = 0;
 };
@@ -195,6 +198,8 @@ LV_BINDING(dbg, TestMemory)
         lv::params("name", "param"),
         lv::doc("Create a byte memory whose DMI behaviour a test controls"))
     .property("port", &TestMemory::port, lv::doc("TLM target socket"))
+    .property("last_arrival", &TestMemory::last_arrival,
+              lv::doc("Effective arrival time of the last b_transport call"))
     .property("transactions", &TestMemory::transactions,
               lv::doc("Number of b_transport calls received"))
     .property("dmi_requests", &TestMemory::dmi_requests,

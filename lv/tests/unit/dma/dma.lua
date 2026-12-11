@@ -32,7 +32,7 @@ local mem_param = { size = 0x100, latency = 1, fifo_size = 1 }
 local mem0 = simple.Memory("mem0", mem_param)
 local mem1 = simple.Memory("mem1", mem_param)
 
-local xbar = simple.XBar("xbar", 3, {
+local xbar = nic.XBar("xbar", 3, {
   { addr = 0x0, size = 0x28 },
   { addr = 0x100, size = 0x100 },
   { addr = 0x200, size = 0x100 },
@@ -41,16 +41,15 @@ local xbar = simple.XBar("xbar", 3, {
 local period = sc.time(10, sc.time_unit.NS)
 local clock = sc.clock("clock", period)
 initiator.clock = clock
-xbar.clock = clock
 mem0.clock = clock
 mem1.clock = clock
 
 xbar.mem_side[1].target = engine.slave_port
 xbar.mem_side[2].target = mem0.port
 xbar.mem_side[3].target = mem1.port
-engine.port0_target = xbar.core_side[1].port
-engine.port1_target = xbar.core_side[2].port
-initiator.target = xbar.core_side[3].port
+engine.port0_target = xbar.core_side
+engine.port1_target = xbar.core_side
+initiator.target = xbar.core_side
 
 -- Encode a Lua number as little-endian int64/uint64 without using 2^64
 -- (IEEE doubles cannot represent all integers near 2^64).
@@ -124,15 +123,16 @@ local function run_copy(addr0, addr1, size, wait_cycles)
   write64(0x10, addr1)
   write64(0x18, size)
   write64(0x00, 1) -- START
-  for _ = 1, 32 do
+  -- Poll until completion; an unclocked router can return an entire batch
+  -- of status reads before the DMA's memory transactions have finished.
+  local status
+  for _ = 1, wait_cycles do
     read64(0x20) -- STATUS
+    sc.start(period)
+    status = drain_read_data() or status
+    if status == 2 then return end
   end
-  sc.start(wait_cycles * period)
-  local status = drain_read_data()
-  assert(
-    status == 2,
-    "DMA did not complete, last status=" .. tostring(status) .. " size=" .. tostring(size)
-  )
+  error("DMA did not complete, last status=" .. tostring(status) .. " size=" .. tostring(size))
 end
 
 -- Case 1: SIZE > 0, port0 → port1 (mem0 → mem1)

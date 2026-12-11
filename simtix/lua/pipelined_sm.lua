@@ -25,12 +25,12 @@ local BankedMemory = require("simtix.banked_memory")
 ---@field protected _clock sc.clock
 ---@field protected _id integer
 ---@field protected _sc_module sc.Module
----@field protected _router simple.XBar
+---@field protected _router nic.Router
 ---@field protected _core simtix.PipelinedCore
 ---@field protected _icache simtix.Cache
 ---@field protected _icache_controller ilha.CacheController
 ---@field protected _dcache simtix.BankedCache
----@field protected _dmem_xbars simple.XBar[]
+---@field protected _dmem_xbars nic.Router[]
 ---@field protected _local_mem simtix.BankedMemory
 ---@field protected _mux simple.Mux
 ---@field protected _wg_init ilha.WGInitializer
@@ -121,7 +121,7 @@ function PipelinedSM.new(name, options)
   local lmem_window = addr.lmem_window
   self._dmem_xbars = {}
   for i = 1, num_subcores do
-    self._dmem_xbars[i] = simple.XBar("DMemXBar" .. (i - 1), 1, {
+    self._dmem_xbars[i] = nic.Router("DMemXBar" .. (i - 1), {
       { addr = 0x0, size = addr.lmem_size }, -- usable local memory
       {
         addr = lmem_window,
@@ -161,7 +161,7 @@ function PipelinedSM.new(name, options)
   })
   self._stack_remap = stack_remap
 
-  self._router = simple.XBar("SMRouter", 1, {
+  self._router = nic.Router("SMRouter", {
     { addr = addr.wgi_csr_base, size = addr.wgi_csr_size }, -- WGInit
     { addr = addr.icache_csr_base, size = addr.cache_csr_size }, -- I-Cache
     { addr = addr.dcache_csr_base, size = addr.cache_csr_size }, -- D-Cache
@@ -173,11 +173,11 @@ function PipelinedSM.new(name, options)
   })
 
   -- Connections
-  self._router.mem_side[1].target = self._wg_init.port
-  self._router.mem_side[2].target = self._icache_controller.mmio_port
-  self._router.mem_side[3].target = self._dcache.mmio_port
-  self._router.mem_side[4].target = self._core_info.port
-  self._router.mem_side[5].target = self._stack_remap.mmio_port
+  self._router.to[1].target = self._wg_init.port
+  self._router.to[2].target = self._icache_controller.mmio_port
+  self._router.to[3].target = self._dcache.mmio_port
+  self._router.to[4].target = self._core_info.port
+  self._router.to[5].target = self._stack_remap.mmio_port
 
   self._core.imem = self._icache.port
 
@@ -247,10 +247,9 @@ function PipelinedSM.new(name, options)
     -- Each DMemXBar is a BankedCache master so address interleave happens
     -- before miss serialization. BankedCache muxes bank misses into one stream.
     local dmem_xbar = self._dmem_xbars[i]
-    local mem_side = dmem_xbar.mem_side
-    subcore.dmem = dmem_xbar.core_side[1].port
-    mem_side[1].target = self._local_mem.port
-    mem_side[2].target = self._dcache.port
+    subcore.dmem = dmem_xbar.from
+    dmem_xbar.to[1].target = self._local_mem.port
+    dmem_xbar.to[2].target = self._dcache.port
   end
 
   self._wg_init.warp_ctrl_target = self._core.warp_ctrl
@@ -277,16 +276,12 @@ function PipelinedSM:set_clock(clock)
   self._icache.clock = clock
   self._icache_controller.clock = clock
   self._dcache.clock = clock
-  for _, dmem_xbar in ipairs(self._dmem_xbars) do
-    dmem_xbar.clock = clock
-  end
   self._local_mem.clock = clock
-  self._router.clock = clock
 end
 
 function PipelinedSM:set_target(target) self._mux.to = target end
 
-function PipelinedSM:get_port() return self._router.core_side[1].port end
+function PipelinedSM:get_port() return self._router.from end
 
 function PipelinedSM:__index(key)
   if key == "port" then

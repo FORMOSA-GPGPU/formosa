@@ -45,7 +45,7 @@ local cp_csr = simple.Memory("cp_csr", { size = addr.cp_csr_size, latency = 1, f
 local initiator = simple.Initiator("initiator")
 local printbuf = simple.PrintBuf("printbuf", 1)
 
-local xbar = simple.XBar("xbar", 3, {
+local xbar = nic.XBar("xbar", 3, {
   -- ROM
   { addr = addr.cp_rom_base, size = addr.cp_rom_size },
   -- CP_CTRL printbuf
@@ -65,7 +65,6 @@ local gnd = sc.signal("ground", false)
 gu.log("yellow", "Bind ports")
 cp.clock = clock
 initiator.clock = clock
-xbar.clock = clock
 rom.clock = clock
 tcm.clock = clock
 cp_csr.clock = clock
@@ -75,9 +74,9 @@ xbar.mem_side[1].target = rom.port
 xbar.mem_side[2].target = printbuf.port
 xbar.mem_side[3].target = tcm.port
 xbar.mem_side[4].target = cp_csr.port
-cp.target = xbar.core_side[1].port
-initiator.target = xbar.core_side[2].port
-md.target = xbar.core_side[3].port
+cp.target = xbar.core_side
+initiator.target = xbar.core_side
+md.target = xbar.core_side
 
 cp.ext_int(gnd)
 cp.sw_int(gnd)
@@ -86,7 +85,8 @@ cp.timer_int(gnd)
 gu.log("yellow", "Load elf")
 local elf_path = gu.runfile("bin/gpufw.elf")
 local elf = workload.ELF(elf_path)
-md:load_elf(elf)
+sc.start(sc.ZERO_TIME)
+assert(md:load_elf(elf))
 
 gu.log("yellow", "Set CP PC to " .. string.format("0x%x", elf.entry))
 cp:set_pc(elf.entry)

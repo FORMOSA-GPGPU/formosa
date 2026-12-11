@@ -19,6 +19,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "indexed_binding_proxy.h"
+
 namespace nic {
 
 // A # of M master port -> # of N slave port interconnect
@@ -55,15 +57,14 @@ class BankingRouter : public sc_module {
   BankingRouter(const sc_core::sc_module_name &name, const Param &param);
   ~BankingRouter() override = default;
 
-  /* Lua property setter: each assignment binds the next bank target. */
-  void set_to(InitiatorSocket::base_target_socket_type *target) {
-    to.bind(*target);
-  }
+  auto get_to() { return to_bindings_.MakePortArray(); }
 
   uint64_t num_banks() const { return num_banks_; }
   uint64_t total_size() const { return total_size_; }
 
  private:
+  IndexedBindingProxy to_bindings_;
+  void before_end_of_elaboration() override { to_bindings_.Validate(); }
   struct from_to_info_t {
     uint64_t m_id;
     uint64_t s_id;

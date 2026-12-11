@@ -12,9 +12,9 @@
 ---@field protected _clock sc.clock
 ---@field protected _id integer
 ---@field protected _sc_module sc.Module
----@field protected _router simple.XBar
+---@field protected _router nic.Router
 ---@field protected _core simtix.AtomicCore
----@field protected _dmem_xbar simple.XBar
+---@field protected _dmem_xbar nic.Router
 ---@field protected _local_mem simtix.AtomicMemory
 ---@field protected _l1cache simtix.Cache
 ---@field protected _icache_controller ilha.CacheController
@@ -57,7 +57,7 @@ function AtomicSM.new(name, options)
       or config:effective_non_cacheable_regions(),
   })
   local lmem_window = addr.lmem_window
-  self._dmem_xbar = simple.XBar("DMemXBar", 1, {
+  self._dmem_xbar = nic.Router("DMemXBar", {
     { addr = 0x0, size = addr.lmem_size }, -- usable local memory
     {
       addr = lmem_window,
@@ -101,7 +101,7 @@ function AtomicSM.new(name, options)
   -- MMIO compatibility; AtomicCore ignores stack-remap descriptors.
   self._stack_remap = simple.DummyTarget("StackRemapTable", {})
 
-  self._router = simple.XBar("SMRouter", 1, {
+  self._router = nic.Router("SMRouter", {
     { addr = addr.wgi_csr_base, size = addr.wgi_csr_size }, -- WGInit
     { addr = addr.icache_csr_base, size = addr.cache_csr_size }, -- CacheController (I-Cache)
     { addr = addr.dcache_csr_base, size = addr.cache_csr_size }, -- L1Cache (D-Cache)
@@ -112,15 +112,15 @@ function AtomicSM.new(name, options)
     }, -- Stack remap descriptors
   })
 
-  self._router.mem_side[1].target = self._wg_init.port
-  self._router.mem_side[2].target = self._icache_controller.mmio_port
-  self._router.mem_side[3].target = self._dcache_controller.mmio_port
-  self._router.mem_side[4].target = self._core_info.port
-  self._router.mem_side[5].target = self._stack_remap.port
+  self._router.to[1].target = self._wg_init.port
+  self._router.to[2].target = self._icache_controller.mmio_port
+  self._router.to[3].target = self._dcache_controller.mmio_port
+  self._router.to[4].target = self._core_info.port
+  self._router.to[5].target = self._stack_remap.port
 
-  self._core.target = self._dmem_xbar.core_side[1].port
-  self._dmem_xbar.mem_side[1].target = self._local_mem.port
-  self._dmem_xbar.mem_side[2].target = self._l1cache.port
+  self._core.target = self._dmem_xbar.from
+  self._dmem_xbar.to[1].target = self._local_mem.port
+  self._dmem_xbar.to[2].target = self._l1cache.port
   self._core:sched_init(
     function(name)
       return simtix.Lrr({
@@ -140,17 +140,15 @@ end
 function AtomicSM:set_clock(clock)
   self._clock = clock
   self._core.clock = clock
-  self._router.clock = clock
   self._icache_controller.clock = clock
   self._dcache_controller.clock = clock
   self._l1cache.clock = clock
-  self._dmem_xbar.clock = clock
   self._local_mem.clock = clock
 end
 
 function AtomicSM:set_target(target) self._l1cache.target = target end
 
-function AtomicSM:get_port() return self._router.core_side[1].port end
+function AtomicSM:get_port() return self._router.from end
 
 function AtomicSM:__index(key)
   if key == "port" then

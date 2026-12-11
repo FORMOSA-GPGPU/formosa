@@ -87,8 +87,7 @@ function BankedMemory.new(name, param)
       pftrace = pftrace,
     })
     self._banks[i] = bank
-    -- Property setter `to` on the router binds the next bank target socket.
-    self._router.to = bank.port
+    self._router.to[i].target = bank.port
     self.stats:add_sub_group(bank.stats)
   end
   -- The whole memory's traffic, as the banks count it.

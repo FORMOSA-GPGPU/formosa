@@ -18,6 +18,11 @@ target("liblv", function()
   set_kind("static")
   set_basename("lv")
   add_files("src/liblv/**.cc")
+  add_defines(
+    "SOL_EXCEPTIONS_SAFE_PROPAGATION=1",
+    "SOL_EXCEPTIONS_ALWAYS_UNSAFE=1",
+    { public = true }
+  )
   on_load(function(target)
     import("lv.layout").runtime_defines(target)
     if import("workflow.backends.xmake").enabled("lv-enable-perfetto", false) then

@@ -113,7 +113,14 @@ local config = {
       },
       -- ilha.command_packet_abi carries hal/src/hal/command_packet.h, preprocessed
       -- for the LuaJIT FFI at build time.
-      depends = { "lv.liblv", "lv.lua", "lv.bindings.build", "lv.bindings.stats", "hal" },
+      depends = {
+        "lv.liblv",
+        "lv.lua",
+        "lv.bindings.build",
+        "lv.bindings.nic",
+        "lv.bindings.stats",
+        "hal",
+      },
     },
     ["repo.build"] = {
       paths = {
@@ -259,6 +266,7 @@ local config = {
         "simtix.mem",
         "lv.lua",
         "ilha.platform",
+        "lv.bindings.nic",
         "lv.bindings.simple",
       },
     },
@@ -289,11 +297,16 @@ local config = {
         "simtix.banked_memory",
         "lv.lua",
         "ilha.platform",
+        "lv.bindings.nic",
         "lv.bindings.simple",
       },
     },
     ["simtix.tests.build"] = {
       paths = { "simtix/tests/xmake.lua" },
+    },
+    ["simtix.tests.fetch_entry"] = {
+      paths = { "simtix/tests/fetch_entry_test.cc" },
+      depends = { "simtix.tests.build" },
     },
     ["simtix.tests.decode"] = {
       paths = { "simtix/tests/decode/**" },
@@ -519,13 +532,18 @@ local config = {
       depends = {
         "simtix.pipelined_core",
         "simtix.tests.pipelined_core",
+        "simtix.tests.fetch_entry",
         "lv.executable",
         "lv.lua",
         "lv.bindings.simple",
         "lv.bindings.systemc",
       },
 
-      selectors = { "lv/simtix/pipelined_core/**", "simtix-pipelined-abort-test/*" },
+      selectors = {
+        "lv/simtix/pipelined_core/**",
+        "simtix-pipelined-abort-test/*",
+        "simtix-fetch-entry-test/pipelined",
+      },
     },
     ["simtix.cache.unit"] = {
       depends = {
@@ -568,6 +586,7 @@ local config = {
         "tests.baremetal-freertos",
         "simtix.scalar_core",
         "tests.simtix.scalar_core",
+        "simtix.tests.fetch_entry",
         "lv.executable",
         "lv.bindings.simple",
         "lv.bindings.systemc",
@@ -576,6 +595,7 @@ local config = {
 
       selectors = {
         "scalar-riscv-test*/simtix.scalar_core",
+        "simtix-fetch-entry-test/scalar",
         "cp-*/simtix.scalar_core",
         "lv/cp/**",
         "baremetal-demo/simtix.scalar_core",

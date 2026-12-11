@@ -169,8 +169,7 @@ function BankedCache.new(name, param)
   for i = 1, num_banks do
     local bank = simtix.Cache(string.format("bank%d", i - 1), bank_param)
     self._banks[i] = bank
-    -- Property setter `to` on the router binds the next bank target socket.
-    self._router.to = bank.port
+    self._router.to[i].target = bank.port
     bank.target = self._mux.from
     self._controller.bank = bank.cmd_port
     self.stats:add_sub_group(bank.stats)

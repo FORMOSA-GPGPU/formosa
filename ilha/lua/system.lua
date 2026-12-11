@@ -35,7 +35,7 @@
 ---@field protected _system_info simple.ConstantTable
 ---@field protected _cp_tcm simple.LtMemory
 ---@field protected _fab_cp nic.XBar
----@field protected _fab_nexus simple.XBar
+---@field protected _fab_nexus nic.Router
 ---@field protected _sm ilha.system.sm[]
 ---@field protected _sm_printbuf simple.PrintBuf[]
 ---@field protected _host ilha.host.interface
@@ -45,12 +45,12 @@
 ---@field protected _scratch_watcher dbg.AccessWatcher|nil
 ---@field protected _command_trace ilha.command_trace|nil
 ---@field protected _sampler stats.Sampler|nil
----@field protected _fab_agent simple.XBar
+---@field protected _fab_agent nic.XBar
 ---@field protected _aligner simple.BlockAligner
 ---@field protected _l2cache simtix.Cache
 ---@field protected _gmem simple.Memory
 ---@field protected _dram dramsys.DRAMSys
----@field protected _fab_sys simple.XBar
+---@field protected _fab_sys nic.XBar
 ---@field protected _sc_module sc.Module
 ---@field stats stats.Group
 ---@overload fun(name: string, config: ilha.config, opts: ilha.system.opts): ilha.system
@@ -224,7 +224,7 @@ function System.new(name, config, opts)
     size = max_size,
     subtract_start_addr = false,
   })
-  self._fab_nexus = simple.XBar("fab_nexus", 1, fab_nexus_mmap)
+  self._fab_nexus = nic.Router("fab_nexus", fab_nexus_mmap)
 
   local rom_elf = workload.ELF(util.runfile("bin/fwrom.elf"))
   self._cp_rom:load_elf(rom_elf)
@@ -294,7 +294,7 @@ function System.new(name, config, opts)
     { addr = addr.system_info_base, size = addr.system_info_size }, -- hardware capabilities
     { addr = scratch_mem_base, size = scratch_mem_size }, -- scratch (CP CSR + ABI ring)
   }
-  self._fab_agent = simple.XBar("fab_agent", 2, fab_agent_mmap)
+  self._fab_agent = nic.XBar("fab_agent", 2, fab_agent_mmap)
 
   -- A PCI host reaches these windows through BAR0.
   local host_bar_end = addr.host_bar_base + addr.host_bar_size
@@ -312,10 +312,17 @@ function System.new(name, config, opts)
   self._dram = dramsys.DRAMSys("dram", {
     config = system.dram_config,
   })
-  -- fab_sys masters: host_dma.port1, nexus, SMs, device_dma.port0, device_dma.port1
-  self._fab_sys = simple.XBar("fab_sys", 4 + system.num_sm, {
+  -- fab_sys masters: nexus, SMs, host_dma.port1, device_dma.port0, device_dma.port1
+  -- Model the GMEM/L2 link as a pipelined 128-bit fabric. The fixed
+  -- delays approximate the request and response paths of the reference XBar.
+  self._fab_sys = nic.XBar("fab_sys", 4 + system.num_sm, {
     { addr = onchip_gmem_base, size = onchip_gmem_size }, -- on-chip GMEM
     { addr = addr.global_mem_base, size = addr.global_mem_size }, -- DDR global
+  }, {
+    period = self._period,
+    forward_cycles = 3,
+    response_cycles = 1,
+    bytes_per_cycle = 16,
   })
   -- connections
   self._timer_irq = sc.signal("timer_irq", false)
@@ -327,41 +334,37 @@ function System.new(name, config, opts)
   self._cp.ext_int(self._gnd)
   self._cp.target = self._fab_cp.core_side
 
-  self._fab_cp.mem_side = self._cp_rom.port
-  self._fab_cp.mem_side = self._cp_printbuf.port
-  self._fab_cp.mem_side = self._cp_exit_code_register.port
-  self._fab_cp.mem_side = self._cp_pfreader.slave_port
-  self._fab_cp.mem_side = self._host_dma.slave_port
-  self._fab_cp.mem_side = self._device_dma.slave_port
-  self._fab_cp.mem_side = self._cp_tcm.port
-  self._fab_cp.mem_side = self._fab_nexus.core_side[1].port
+  self._fab_cp.mem_side[1].target = self._cp_rom.port
+  self._fab_cp.mem_side[2].target = self._cp_printbuf.port
+  self._fab_cp.mem_side[3].target = self._cp_exit_code_register.port
+  self._fab_cp.mem_side[4].target = self._cp_pfreader.slave_port
+  self._fab_cp.mem_side[5].target = self._host_dma.slave_port
+  self._fab_cp.mem_side[6].target = self._device_dma.slave_port
+  self._fab_cp.mem_side[7].target = self._cp_tcm.port
+  self._fab_cp.mem_side[8].target = self._fab_nexus.from
 
   self._cp.clock = self._clock
   self._clint.clock = self._clock
   self._cp_printbuf.clock = self._clock
 
   -- sm subsys connections fab_nexus
-  local nexus_mem_side = self._fab_nexus.mem_side
   local sys_core_side = self._fab_sys.core_side
-  nexus_mem_side[1].target = self._fab_agent.core_side[2].port
-  local nexus_idx = 2 -- SM MMIO starts from the number 2 index
+  self._fab_nexus.to[1].target = self._fab_agent.core_side
   for i = 1, system.num_sm do
-    nexus_mem_side[nexus_idx].target = self._sm[i].port
-    nexus_idx = nexus_idx + 1
+    self._fab_nexus.to[1 + i].target = self._sm[i].port
   end
-  nexus_mem_side[nexus_idx].target = sys_core_side[2].port
-  self._fab_nexus.clock = self._clock
+  self._fab_nexus.to[2 + system.num_sm].target = sys_core_side
 
   -- sm subsys connections
   for i = 1, system.num_sm do
-    self._sm[i].target = sys_core_side[2 + i].port
+    self._sm[i].target = sys_core_side
   end
 
   -- Shared fab_agent connections
-  self._host.target = self._fab_agent.core_side[1].port
-  self._host_dma.port1_target = sys_core_side[1].port
-  self._device_dma.port0_target = sys_core_side[3 + system.num_sm].port
-  self._device_dma.port1_target = sys_core_side[4 + system.num_sm].port
+  self._host.target = self._fab_agent.core_side
+  self._host_dma.port1_target = sys_core_side
+  self._device_dma.port0_target = sys_core_side
+  self._device_dma.port1_target = sys_core_side
   self._fab_agent.mem_side[1].target = self._clint.port
   self._fab_agent.mem_side[2].target = self._system_info.port
   if system.trace.commands then
@@ -384,7 +387,6 @@ function System.new(name, config, opts)
     self._fab_agent.mem_side[3].target = self._scratch.port
   end
   self._scratch.clock = self._clock
-  self._fab_agent.clock = self._clock
 
   self._host_dma.port0_target = self._host.port
 
@@ -393,7 +395,6 @@ function System.new(name, config, opts)
   self._l2cache.target = self._aligner.from
   self._aligner.to = self._dram.port
   self._gmem.clock = self._clock
-  self._fab_sys.clock = self._clock
   self._l2cache.clock = self._clock
 
   self.stats = stats.Group("System")

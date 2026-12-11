@@ -27,7 +27,7 @@ local mem = simple.Memory("memory", {
 
 local md = dbg.MemoryDebugger("md")
 
-local xbar = simple.XBar("xbar", 2, {
+local xbar = nic.XBar("xbar", 2, {
   { addr = 0x0, size = mem_size },
   { addr = mem_size, size = 0x8 * 3 },
   { addr = mem_size + 0x8 * 3, size = 0x4 },
@@ -47,7 +47,6 @@ local period = sc.time(10, sc.time_unit.NS)
 local clock = sc.clock("clock", period)
 
 print("Bind ports")
-xbar.clock = clock
 cpu.clock = clock
 mem.clock = clock
 printbuf.clock = clock
@@ -57,14 +56,8 @@ xbar.mem_side[1].target = mem.port
 xbar.mem_side[2].target = pfreader.slave_port
 xbar.mem_side[3].target = printbuf.port
 xbar.mem_side[4].target = cp_csr.port
-cpu.target = xbar.core_side[1].port
-md.target = xbar.core_side[2].port
-
-local elf = workload.ELF(args[1])
-print("Load elf to mem")
-md:load_elf(elf)
-print("Set PC")
-cpu:set_pc(elf.entry)
+cpu.target = xbar.core_side
+md.target = xbar.core_side
 
 -- Bind interrupt source
 local sig = sc.signal("int")
@@ -73,6 +66,13 @@ gnd:write(false)
 cpu.ext_int(sig)
 cpu.sw_int(gnd)
 cpu.timer_int(gnd)
+
+local elf = workload.ELF(args[1])
+print("Load elf to mem")
+sc.start(sc.ZERO_TIME)
+assert(md:load_elf(elf))
+print("Set PC")
+cpu:set_pc(elf.entry)
 
 print("Start simulation")
 trace.event_instant(tb, "tb", "Start simulation")

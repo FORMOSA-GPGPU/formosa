@@ -17,9 +17,9 @@ local outer = nic.XBar("outer", 2, { { addr = 0x1000, size = 0x80 } })
 local inner = nic.Router("inner", { { addr = 0x20, size = 0x40, subtract_start_addr = false } })
 local identity =
   nic.Router("identity", { { addr = 0x200, size = 0x40, subtract_start_addr = false } })
-outer.mem_side = inner.from
-inner.to = target.port
-identity.to = readonly.port
+outer.mem_side[1].target = inner.from
+inner.to[1].target = target.port
+identity.to[1].target = readonly.port
 local a, b, c = dbg.TransportProbe("a"), dbg.TransportProbe("b"), dbg.TransportProbe("c")
 a.target, b.target, c.target = outer.core_side, outer.core_side, identity.from
 

@@ -16,6 +16,7 @@ BankingRouter::BankingRouter(const sc_core::sc_module_name &name,
     : sc_module(name),
       from("from"),
       to("to"),
+      to_bindings_(to, param.num_tos),
       total_size_(param.total_size),
       num_froms_(param.num_froms),
       num_banks_(param.num_tos),
@@ -218,7 +219,10 @@ LV_BINDING(nic, BankingRouter)
         lv::params("name", "param"), lv::doc("Create a banking router"))
     .property("from", &BankingRouter::from,
               lv::doc("Multi-target input socket"))
-    .property("to", &BankingRouter::set_to,
-              lv::doc("Bind the next bank target"));
+    .property(
+        "to", &BankingRouter::get_to,
+        lv::doc("1-based bank ports: to[index].target = socket; assign "
+                "each target once before sc.start. Replacing array elements "
+                "does not bind sockets"));
 
 }  // namespace nic

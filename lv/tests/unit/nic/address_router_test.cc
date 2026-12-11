@@ -6,6 +6,7 @@
 
 #include <liblv/common/ip_extension.h>
 #include <liblv/log.h>
+#include <liblv/mm/static.h>
 #include <tlm_utils/simple_initiator_socket.h>
 #include <tlm_utils/simple_target_socket.h>
 
@@ -432,10 +433,64 @@ class DebugComparison : public sc_module {
     direct_target.register_transport_dbg(this, &DebugComparison::Debug);
     routed_target.register_b_transport(this, &DebugComparison::Blocking);
     routed_target.register_transport_dbg(this, &DebugComparison::Debug);
+    routed.register_nb_transport_bw(this, &DebugComparison::Backward);
     direct.bind(direct_target);
     routed.bind(router_.from);
     router_.to.bind(relay_.from);
     relay_.to.bind(routed_target);
+  }
+
+  void CheckInvalidWrite() {
+    Payload write(lv::mm::Static);
+    unsigned char data = 42, enable = 0xff;
+    write.set_command(tlm::TLM_WRITE_COMMAND);
+    write.set_address(0x5020);
+    write.set_data_ptr(&data);
+    write.set_data_length(1);
+    write.set_streaming_width(1);
+    write.set_byte_enable_ptr(&enable);
+    write.set_byte_enable_length(0);
+
+    sc_time delay = SC_ZERO_TIME;
+    routed->b_transport(write, delay);
+    const bool blocking_rejected =
+        write.get_response_status() == tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE &&
+        stored_byte_ == 0;
+    stored_byte_ = 0;
+    write.set_response_status(tlm::TLM_INCOMPLETE_RESPONSE);
+    tlm::tlm_phase phase = tlm::BEGIN_REQ;
+    routed->nb_transport_fw(write, phase, delay);
+    sc_start(1, SC_NS);
+    Check(received_response_ &&
+              write.get_response_status() ==
+                  tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE &&
+              stored_byte_ == 0,
+          "nonblocking write with empty byte enables was not rejected");
+    Check(blocking_rejected,
+          "blocking write with empty byte enables was not rejected");
+  }
+
+  void CheckIpReuse() {
+    lv::IpExtension ip;
+    TaggedIp tagged;
+    Payload request;
+    unsigned char byte = 0;
+    request.set_command(tlm::TLM_READ_COMMAND);
+    request.set_data_ptr(&byte);
+    request.set_data_length(1);
+    request.set_streaming_width(1);
+    request.set_address(0x5021);
+    auto read_tag = [&](lv::IpExtension *extension) {
+      request.set_extension(extension);
+      sc_time delay = SC_ZERO_TIME;
+      routed->b_transport(request, delay);
+      request.clear_extension<lv::IpExtension>();
+      return byte;
+    };
+    Check(read_tag(&ip) == 1, "plain IP missing on downstream copy");
+    Check(read_tag(&tagged) == 2, "derived IP was sliced");
+    Check(read_tag(nullptr) == 0, "reused copy exposed a stale IP");
+    Check(tagged.tag == 43, "derived IP field did not survive the round trip");
   }
 
   void Run() {
@@ -504,9 +559,46 @@ class DebugComparison : public sc_module {
   }
 
  private:
+  struct TaggedIp : lv::IpExtension {
+    unsigned tag = 42;
+    tlm::tlm_extension_base *clone() const override {
+      struct Clone final : TaggedIp {
+        void free() override { delete this; }
+      };
+      auto *clone = new Clone;
+      clone->copy_from(*this);
+      return clone;
+    }
+    void copy_from(const tlm::tlm_extension_base &other) override {
+      *this = dynamic_cast<const TaggedIp &>(other);
+    }
+  };
+
   AddressRouter router_, relay_;
+  unsigned char stored_byte_ = 0;
+  bool received_response_ = false;
+
+  tlm::tlm_sync_enum Backward(Payload &, tlm::tlm_phase &phase, sc_time &) {
+    if (phase == tlm::END_REQ) return tlm::TLM_ACCEPTED;
+    Check(phase == tlm::BEGIN_RESP, "unexpected write response phase");
+    received_response_ = true;
+    return tlm::TLM_COMPLETED;
+  }
 
   void Blocking(Payload &trans, sc_time &) {
+    if (trans.is_write()) {
+      stored_byte_ = *trans.get_data_ptr();
+      trans.set_response_status(tlm::TLM_OK_RESPONSE);
+      return;
+    }
+    if (trans.get_address() == 0x21) {
+      auto *ip = trans.get_extension<lv::IpExtension>();
+      auto *tagged = dynamic_cast<TaggedIp *>(ip);
+      trans.get_data_ptr()[0] = tagged ? 2 : ip ? 1 : 0;
+      if (tagged) ++tagged->tag;
+      trans.set_response_status(tlm::TLM_OK_RESPONSE);
+      return;
+    }
     Check(trans.get_address() == 0x20, "timed address translation failed");
     for (unsigned i = 0; i < trans.get_data_length(); ++i) {
       const auto *enables = trans.get_byte_enable_ptr();
@@ -577,9 +669,11 @@ int sc_main(int argc, char **argv) {
     }
     sc_start(SC_ZERO_TIME);
     debug_comparison.Run();
+    debug_comparison.CheckIpReuse();
     CheckSynchronous(*masters[0]);
     masters[0]->CheckManagedSynchronous();
     sc_start(2, SC_US);
+    debug_comparison.CheckInvalidWrite();
     for (const auto &master : masters) {
       Check(master->completed == Master::count, "transactions stalled/lost");
       Check(master->freed == Master::count + master->synchronous,

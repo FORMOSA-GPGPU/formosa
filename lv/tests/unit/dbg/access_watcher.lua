@@ -16,11 +16,10 @@ local BEYOND = { addr = 0x500, size = 0x10 }
 local function make_path(name, watcher)
   local initiator = simple.Initiator(name .. "_initiator")
   initiator.clock = clock
-  local xbar = simple.XBar(name .. "_xbar", 1, { { addr = 0x1000, size = 2 * MEM_SIZE } })
-  xbar.clock = clock
+  local xbar = nic.XBar(name .. "_xbar", 1, { { addr = 0x1000, size = 2 * MEM_SIZE } })
   local memory = simple.Memory(name .. "_memory", { size = MEM_SIZE, latency = 2 })
   memory.clock = clock
-  initiator.target = xbar.core_side[1].port
+  initiator.target = xbar.core_side
   if watcher then
     xbar.mem_side[1].target = watcher.from
     watcher.to = memory.port

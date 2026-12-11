@@ -16,21 +16,20 @@ initial_plic.irq[1](initial_irq)
 local initial_host = simple.Initiator("initial_host")
 initial_host.clock = clock
 initial_host.target = initial_plic.port
-local bus = simple.XBar("bus", 4, { { addr = 0, size = 0x4000000 } })
-bus.clock = clock
+local bus = nic.XBar("bus", 4, { { addr = 0, size = 0x4000000 } })
 bus.mem_side[1].target = plic.port
 
 local host = simple.Initiator("host")
 host.clock = clock
-host.target = bus.core_side[1].port
+host.target = bus.core_side
 
 local claimant_a = simple.OutstandingInitiator("a")
 local claimant_b = simple.OutstandingInitiator("b")
-claimant_a.target = bus.core_side[2].port
-claimant_b.target = bus.core_side[3].port
+claimant_a.target = bus.core_side
+claimant_b.target = bus.core_side
 
 local debugger = dbg.MemoryDebugger("debugger")
-debugger.target = bus.core_side[4].port
+debugger.target = bus.core_side
 
 -- Keep sources around bitmap word boundaries, including the partial last word.
 local source_ids = { 1, 2, 3, 31, 32, 33, 65 }

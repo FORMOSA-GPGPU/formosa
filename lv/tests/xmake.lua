@@ -69,6 +69,10 @@ target("lv", function()
     })
   end
   local fast_iss = path.join(os.scriptdir(), "unit/cp/fast_iss.lua")
+  add_tests("unit/nic/address_router/missing", {
+    runargs = { path.join(os.scriptdir(), "unit/nic/address_router.lua"), "missing" },
+    run_timeout = 30000,
+  })
   for name, args in pairs(fast_iss_cases) do
     add_tests("unit/cp/fast_iss/" .. name, {
       runargs = table.join({ fast_iss }, args),

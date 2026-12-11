@@ -86,7 +86,8 @@ local function make_fixture(name, preserve)
   local initiator = simple.Initiator(name .. "_initiator")
   local debugger = dbg.MemoryDebugger(name .. "_dbg")
   local memories = {}
-  for i = 1, NUM_BANKS do
+  -- Reverse bank construction/binding order to verify logical indices.
+  for i = NUM_BANKS, 1, -1 do
     local memory = simple.Memory(string.format("%s_bank%d", name, i - 1), {
       size = 1024,
       latency = 2,
@@ -94,7 +95,7 @@ local function make_fixture(name, preserve)
     })
     memory.clock = clock
     memories[i] = memory
-    router.to = memory.port
+    router.to[i].target = memory.port
   end
   initiator.clock = clock
   initiator.target = router.from

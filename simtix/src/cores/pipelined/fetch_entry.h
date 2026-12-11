@@ -12,39 +12,22 @@
 
 namespace simtix::pipelined {
 
-// The extension allow the TLM generic payload to find the corresponding fetch
-// entry in the frontend quickly
 class FetchEntry;
-struct FetchEntryExtension : lv::IpExtension {
+
+// Only the original fetch payload carries the frontend's return association.
+struct FetchEntryExtension : tlm::tlm_extension<FetchEntryExtension> {
   FetchEntry *entry = nullptr;
 
-  tlm_extension_base *clone() const override {
-    // FetchEntry embeds the original; payloads own their clones.
-    struct OwnedClone final : FetchEntryExtension {
-      void free() override { delete this; }
-    };
-    auto *ext = new OwnedClone;
-    ext->copy_from(*this);
-    return ext;
-  }
-
-  void copy_from(const tlm_extension_base &ext) override {
-    lv::IpExtension::copy_from(ext);
-    // IP-only copies carry no fetch association; retain this entry.
-    if (const auto *fetch = dynamic_cast<const FetchEntryExtension *>(&ext)) {
-      entry = fetch->entry;
-    }
-  }
-
-  // Don't delete this
-  void free() override {}
+  tlm_extension_base *clone() const override { return nullptr; }
+  void copy_from(const tlm_extension_base &) override {}
+  void free() override {}  // Embedded in FetchEntry.
 };
 
 class FetchEntry {
  public:
   explicit FetchEntry(uint32_t fetch_width)
       : ready_(false), bytes_(fetch_width * 4) {
-    ext_.entry = this;
+    fetch_ext_.entry = this;
     packets_.reserve(fetch_width);
     payload_.set_command(tlm::TLM_READ_COMMAND);
     payload_.set_data_length(bytes_.size());
@@ -52,13 +35,14 @@ class FetchEntry {
     payload_.set_byte_enable_ptr(nullptr);
     payload_.set_byte_enable_length(0);
     payload_.set_mm(lv::mm::Static);
-    payload_.set_extension(&ext_);
+    payload_.set_extension(&ip_ext_);
+    payload_.set_extension(&fetch_ext_);
     packets_.reserve(fetch_width);
   }
 
   void SetAddress(uint64_t addr) {
     payload_.set_address(addr);
-    ext_.ip = addr;
+    ip_ext_.ip = addr;
   }
   void AddPacket(Packet *packet) { packets_.push_back(packet); }
   void NotifyFill() {
@@ -75,7 +59,7 @@ class FetchEntry {
   }
 
   bool ready() const { return ready_; }
-  uint64_t address() const { return ext_.ip; }
+  uint64_t address() const { return ip_ext_.ip; }
   tlm::tlm_generic_payload *payload() { return &payload_; }
   const std::vector<Packet *> &packets() const { return packets_; }
 
@@ -83,8 +67,9 @@ class FetchEntry {
   bool ready_;
   std::vector<Packet *> packets_;
   std::vector<uint8_t> bytes_;
-  FetchEntryExtension ext_;
-  // The payload releases its borrowed extension during destruction.
+  lv::IpExtension ip_ext_;
+  FetchEntryExtension fetch_ext_;
+  // The payload releases its borrowed extensions during destruction.
   tlm::tlm_generic_payload payload_;
 };
 

@@ -10,13 +10,13 @@ local clock = sc.clock("clock", period)
 local cpu = Core("cpu")
 local ram = simple.Memory("ram", { size = platform.ram_size, latency = 1 })
 local plic = simple.Plic("plic", { num_sources = 2, num_contexts = 1 })
-local bus = simple.XBar("bus", 2, {
+local bus = nic.XBar("bus", 2, {
   { addr = platform.ram_base, size = platform.ram_size },
   { addr = platform.plic_base, size = platform.plic_size },
 })
 
-cpu.clock, ram.clock, plic.clock, bus.clock = clock, clock, clock, clock
-cpu.mem_target = bus.core_side[1].port
+cpu.clock, ram.clock, plic.clock = clock, clock, clock
+cpu.mem_target = bus.core_side
 local external_irq = sc.signal("external_irq", true)
 plic.irq[1](external_irq)
 cpu.ext_int(external_irq)
@@ -26,7 +26,7 @@ cpu.timer_int(gnd)
 bus.mem_side[1].target = ram.port
 bus.mem_side[2].target = plic.port
 local debugger = dbg.MemoryDebugger("debugger")
-debugger.target = bus.core_side[2].port
+debugger.target = bus.core_side
 
 -- The platform owns and retains the channels connecting the module ports.
 local sources = {}
@@ -61,12 +61,12 @@ local function wait_for(check)
   error("CPU PLIC timeout")
 end
 
-local elf = workload.ELF(require("lv.util").runfile("tests/plic/rv64.elf"))
-assert(debugger:load_elf(elf))
-cpu:boot(elf.entry)
 assert(external_irq:read())
 sc.start(sc.ZERO_TIME)
 assert(not external_irq:read(), "PLIC output did not initialize the shared IRQ low")
+local elf = workload.ELF(require("lv.util").runfile("tests/plic/rv64.elf"))
+assert(debugger:load_elf(elf))
+cpu:boot(elf.entry)
 
 wait_for(function() return read_mailbox(platform.ready) == 1 end)
 sources[1]:write(true)

@@ -78,9 +78,9 @@ function System.new(_, core_module, platform)
     mapping[#mapping + 1] = { addr = platform.clint_base, size = 0xc000 }
   end
   self._bus = nic.XBar("bus", ports + 1, mapping)
-  self._bus.mem_side = self._ram.port
-  self._bus.mem_side = self._uart.port
-  if self._clint then self._bus.mem_side = self._clint.port end
+  self._bus.mem_side[1].target = self._ram.port
+  self._bus.mem_side[2].target = self._uart.port
+  if self._clint then self._bus.mem_side[3].target = self._clint.port end
   self._uart.clock = self._clock
   self._loader = dbg.MemoryDebugger("loader")
   self._loader.target = self._bus.core_side

@@ -30,13 +30,22 @@ for _, m in ipairs(addr_map) do
   table.insert(monitors, dbg.Monitor(string.format("mon[0x%x:0x%x]", m.addr, m.size)))
 end
 
-local xbar = simple.XBar("xbar", #initiators, addr_map)
-xbar.clock = clock
+local xbar = nic.XBar("xbar", #initiators, addr_map)
 local core_side, mem_side = xbar.core_side, xbar.mem_side
+
+-- Typed getter/setter properties must reject invalid socket values in Release
+-- builds too, before they can corrupt the binding or dereference a bad pointer.
+for _, invalid in ipairs({ false, 42, "socket", {}, memories[1] }) do
+  for _, port in ipairs({ mem_side[1], initiators[1] }) do
+    local ok = pcall(function() port.target = invalid end)
+    assert(not ok, "invalid target socket unexpectedly accepted")
+  end
+end
 
 for n, i in ipairs(initiators) do
   i.clock = clock
-  i.target = core_side[n].port
+  i.target = core_side
+  assert(i.target == core_side)
 end
 
 for n, m in ipairs(memories) do

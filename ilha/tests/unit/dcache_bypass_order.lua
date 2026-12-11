@@ -65,9 +65,9 @@ local function build(label)
   local mmio = simple.Initiator(label .. "_mmio")
   mmio.target = l1.mmio_port
   local mux = simple.Mux(label .. "_mux", { fifo_size = 32 })
-  local xbar = simple.XBar(label .. "_xbar", 1, {
+  local xbar = nic.XBar(label .. "_xbar", 1, {
     { addr = addr.global_mem_base, size = addr.global_mem_size },
-  })
+  }, { period = period, forward_cycles = 3, response_cycles = 1, bytes_per_cycle = 16 })
   local l2_param = copy(Config.system:shared_cache_param())
   l2_param.mshr_entries = 1
   l2_param.mshr_subentries = 2
@@ -79,12 +79,11 @@ local function build(label)
   })
   initiator.target = l1.port
   l1.target = mux.from
-  mux.to = xbar.core_side[1].port
+  mux.to = xbar.core_side
   xbar.mem_side[1].target = l2.port
   l2.target = memory.port
   l1.clock = clock
   mmio.clock = clock
-  xbar.clock = clock
   l2.clock = clock
   memory.clock = clock
   return {
@@ -214,6 +213,17 @@ check_chain("partial overlap", {
   { 0x14, 0x15, 0x16, 0x17 },
   { 0x10, 0x11, 0x12, 0x13, 0x20, 0x21, 0x22, 0x23 },
 }, "cached")
+
+-- A 32-byte write needs two fabric beats. A following read of any of
+-- those bytes must see the write, including when its start address differs.
+for _, offset in ipairs({ 0, 4 }) do
+  local address = addr.noncache_region_base + 0x100 + offset * 64
+  local data = sequence(32, 1, 1)
+  check_chain("two-beat write, read offset " .. offset, {
+    { addr = address, data = data },
+    { addr = address + offset, size = 4 },
+  }, { sequence(4, offset + 1, 1) }, "cached", "cold")
+end
 
 local bypass_address = addr.global_mem_base + addr.sm_printbuf_base
 assert(

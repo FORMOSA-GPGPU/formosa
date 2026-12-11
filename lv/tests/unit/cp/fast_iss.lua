@@ -140,9 +140,9 @@ local router = nic.Router("router", {
   { addr = 0x2000, size = 0x1000 },
   { addr = 0x3000, size = 0x1000 },
 })
-router.to = code.port
-router.to = data.port
-router.to = shared.port
+router.to[1].target = code.port
+router.to[2].target = data.port
+router.to[3].target = shared.port
 
 local cpu = cp.FastISS("cpu", 0, {
   instruction_cost = ps(options.cost),

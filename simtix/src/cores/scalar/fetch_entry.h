@@ -16,34 +16,19 @@ namespace simtix::scalar {
 
 class FetchEntry;
 
-struct FetchEntryExtension : lv::IpExtension {
+// Only the original fetch payload carries the frontend's return association.
+struct FetchEntryExtension : tlm::tlm_extension<FetchEntryExtension> {
   FetchEntry *entry = nullptr;
 
-  tlm_extension_base *clone() const override {
-    // FetchEntry embeds the original; payloads own their clones.
-    struct OwnedClone final : FetchEntryExtension {
-      void free() override { delete this; }
-    };
-    auto *ext = new OwnedClone;
-    ext->copy_from(*this);
-    return ext;
-  }
-
-  void copy_from(const tlm_extension_base &ext) override {
-    lv::IpExtension::copy_from(ext);
-    // IP-only copies carry no fetch association; retain this entry.
-    if (const auto *fetch = dynamic_cast<const FetchEntryExtension *>(&ext)) {
-      entry = fetch->entry;
-    }
-  }
-
-  void free() override {}
+  tlm_extension_base *clone() const override { return nullptr; }
+  void copy_from(const tlm_extension_base &) override {}
+  void free() override {}  // Embedded in FetchEntry.
 };
 
 class FetchEntry {
  public:
   FetchEntry() {
-    ext_.entry = this;
+    fetch_ext_.entry = this;
     payload_.set_command(tlm::TLM_READ_COMMAND);
     payload_.set_data_length(sizeof(iword_));
     payload_.set_streaming_width(sizeof(iword_));
@@ -51,7 +36,8 @@ class FetchEntry {
     payload_.set_byte_enable_ptr(nullptr);
     payload_.set_byte_enable_length(0);
     payload_.set_mm(lv::mm::Static);
-    payload_.set_extension(&ext_);
+    payload_.set_extension(&ip_ext_);
+    payload_.set_extension(&fetch_ext_);
   }
 
   void Issue(Packet *packet, uint64_t pc, uint64_t epoch) {
@@ -63,7 +49,7 @@ class FetchEntry {
     discard_ = false;
     payload_.set_address(pc);
     payload_.set_response_status(tlm::TLM_INCOMPLETE_RESPONSE);
-    ext_.ip = pc;
+    ip_ext_.ip = pc;
   }
 
   void NotifyFill() {
@@ -106,8 +92,9 @@ class FetchEntry {
   bool ready_ = false;
   bool inflight_ = false;
   bool discard_ = false;
-  FetchEntryExtension ext_;
-  // The payload releases its borrowed extension during destruction.
+  lv::IpExtension ip_ext_;
+  FetchEntryExtension fetch_ext_;
+  // The payload releases its borrowed extensions during destruction.
   tlm::tlm_generic_payload payload_;
 };
 
