@@ -29,7 +29,7 @@ target("opencl.atomic-spirv", function()
       os.vrunv(spirv.program, { bitcode, "-o", output })
     end, {
       files = { source, clang.program, spirv.program, path.join(target:scriptdir(), "xmake.lua") },
-      dependfile = target:dependfile(output),
+      dependfile = path.normalize(target:dependfile(output)),
       lastmtime = os.mtime(output),
       changed = target:is_rebuilt(),
     })

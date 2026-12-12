@@ -8,6 +8,8 @@ set_languages("c++17")
 add_rules("mode.debug", "mode.release", "mode.coverage")
 set_defaultmode("release")
 set_default(false)
+-- The SDK consumes installed packages and can be built in an offline Nix sandbox.
+set_policy("network.mode", "private")
 set_targetdir("$(builddir)", { bindir = "bin", libdir = "lib" })
 -- Shared outputs must also share dependency records when switching modes.
 set_policy("build.intermediate_directory", false)

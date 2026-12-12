@@ -59,6 +59,9 @@ struct Backend {
 
 // The simulator, served over libcomm at AGENT_SOCKET_PATH.
 extern const Backend kLvBackend;
+#ifdef FORMOSA_HAVE_SIMTSIM
+extern const Backend kSimtsimBackend;
+#endif
 #if defined(__linux__)
 // The device on a PCI bus, driven from user space through Linux VFIO.
 extern const Backend kPciBackend;

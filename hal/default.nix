@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-{ pkgs ? import <nixpkgs> { } }:
+{ pkgs ? import <nixpkgs> { }, simtsim ? null }:
 
 let
   inherit (pkgs) lib;
@@ -67,13 +67,16 @@ let
   };
 
   crossPkgs = pkgs.pkgsCross.riscv64-embedded;
-in pkgs.stdenv.mkDerivation {
+in pkgs.stdenv.mkDerivation ({
   pname = "hal";
   version = "0.1";
   inherit src;
 
-  nativeBuildInputs = with pkgs; [ xmake tinyxxd llvmPackages.lld ];
+  nativeBuildInputs = with pkgs;
+    [ xmake tinyxxd llvmPackages.lld ]
+    ++ lib.optionals (simtsim != null) [ cmake gitMinimal ];
   buildInputs = [ crossPkgs.stdenv.cc ];
+  propagatedBuildInputs = lib.optional (simtsim != null) simtsim;
 
   postUnpack = ''
     mkdir -p "$sourceRoot/third-party"
@@ -82,6 +85,7 @@ in pkgs.stdenv.mkDerivation {
   dontConfigure = true;
   buildPhase = ''
     runHook preBuild
+    export XMAKE_GLOBALDIR="$TMPDIR"
     xmake f -F formosa-sdk-xmake.lua -m release -o build
     xmake -F formosa-sdk-xmake.lua -j "$NIX_BUILD_CORES" formosa-sdk
     runHook postBuild
@@ -91,4 +95,4 @@ in pkgs.stdenv.mkDerivation {
     xmake install -F formosa-sdk-xmake.lua -o "$out" formosa-sdk
     runHook postInstall
   '';
-}
+} // lib.optionalAttrs (simtsim != null) { FORMOSA_DEFAULT_SIMTSIM = simtsim; })

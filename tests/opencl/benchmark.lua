@@ -35,32 +35,33 @@ function run(target, opt)
   os.mkdir(output)
   -- A case without its own working directory runs in its output directory.
   opt.rundir = opt.rundir or output
-  local argv = {
-    opt.qemu and path.join(os.projectdir(), "ilha/qemu.lua")
-      or path.join(os.scriptdir(), "run_opencl.lua"),
-    "-s",
-    path.join(output, "stats.toml"),
-    "-t",
-    path.join(output, "trace"),
-    "--sm",
-    opt.sm,
-  }
-  if opt.config then table.join2(argv, { "--config", opt.config }) end
   local envs = { POCL_CACHE_DIR = path.join(output, "pocl-cache") }
-  -- perf --insight: the statistics over time, next to this case's stats.toml.
-  if perf and perf.insight then
-    table.join2(argv, { "--system-config", path.join(os.scriptdir(), "insight.lua") })
-    envs.FORMOSA_STATS_SERIES = path.join(output, "stats.forsight.jsonl")
-    envs.FORMOSA_STATS_SERIES_PERIOD = tostring(perf.insight.period)
+  local binary = path.absolute(target:targetfile())
+  local argv = opt.hostargs or {}
+  if opt.real then
+    envs.FORMOSA_REAL = opt.real
+  else
+    local runner = {
+      opt.qemu and path.join(os.projectdir(), "ilha/qemu.lua")
+        or path.join(os.scriptdir(), "run_opencl.lua"),
+      "-s",
+      path.join(output, "stats.toml"),
+      "-t",
+      path.join(output, "trace"),
+      "--sm",
+      opt.sm,
+    }
+    if opt.config then table.join2(runner, { "--config", opt.config }) end
+    -- perf --insight: the statistics over time, next to this case's stats.toml.
+    if perf and perf.insight then
+      table.join2(runner, { "--system-config", path.join(os.scriptdir(), "insight.lua") })
+      envs.FORMOSA_STATS_SERIES = path.join(output, "stats.forsight.jsonl")
+      envs.FORMOSA_STATS_SERIES_PERIOD = tostring(perf.insight.period)
+    end
+    argv = table.join(runner, perf and perf.runner_args or {}, { "--", binary }, argv)
+    binary = path.absolute(target:dep("lv"):targetfile())
   end
-  table.join2(
-    argv,
-    perf and perf.runner_args or {},
-    { "--", path.absolute(target:targetfile()) },
-    opt.hostargs or {}
-  )
   opt.runenvs = table.join(opt.runenvs or {}, envs)
-  local binary = path.absolute(target:dep("lv"):targetfile())
   if opt.wrapper then
     argv = table.join(opt.wrapper, { "--", binary }, argv)
     binary = "python3"

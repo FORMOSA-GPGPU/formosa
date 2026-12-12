@@ -7,6 +7,8 @@
 # export FORMOSA_POCL_PREFIX=/absolute/path/to/pocl-install
 # export FORMOSA_MESA_PREFIX=/absolute/path/to/mesa-install
 # export FORMOSA_LLVM_PREFIX=/absolute/path/to/llvm-install
+# Used when configuring a local x86_64 Linux SDK.
+# export FORMOSA_SIMTSIM_PREFIX=/absolute/path/to/simtsim-install
 
 # Optional newlib/compiler-rt for direct formosa-clang and bare-metal builds.
 # Independent of the LLVM and driver overrides. For kernels/shaders, select

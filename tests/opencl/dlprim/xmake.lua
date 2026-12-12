@@ -63,7 +63,7 @@ end)
 
 if is_plat("linux") and is_arch("x86_64") then
   target("qemu-opencl-smoke-pytorch_dlprim", function()
-    add_rules("opencl.qemu")
+    add_rules("opencl.backend", { backend = "qemu" })
     add_deps("opencl-smoke-pytorch_dlprim")
   end)
 end

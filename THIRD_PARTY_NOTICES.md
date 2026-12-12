@@ -45,6 +45,8 @@ and binaries built from them carry their license.
 | Source | License notice |
 | --- | --- |
 | Perfetto C++ SDK, built by `third-party/perfetto-sdk.nix` and linked into FORMOSA binaries | Apache-2.0; see `share/licenses/perfetto/LICENSE` in the Nix package output. |
+| SIMTSim CPU AOT library, built by `simtsim/default.nix` | Apache-2.0. See `share/licenses/simtsim/LICENSE` and `NOTICE` in the SIMTSim package. |
+| fmt and Berkeley SoftFloat, linked into the SIMTSim CPU AOT library | See `share/licenses/simtsim/fmt/LICENSE` and `share/licenses/simtsim/softfloat/COPYING.txt` in the SIMTSim package. |
 
 ## In-Tree Third-Party and Adapted Source Files
 

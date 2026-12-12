@@ -7,6 +7,29 @@ if(TARGET Formosa::formosa-hal)
   return()
 endif()
 
+# Load the SDK's build-time engine even when a consumer reuses a CMake cache.
+function(_formosa_import_simtsim library)
+  if(NOT library)
+    return()
+  endif()
+  if(TARGET simtsim::real)
+    get_target_property(imported simtsim::real IMPORTED)
+    if(imported)
+      get_target_property(location simtsim::real LOCATION)
+      get_filename_component(actual "${location}" REALPATH)
+      get_filename_component(expected "${library}" REALPATH)
+      if(actual STREQUAL expected)
+        return()
+      endif()
+    endif()
+    message(FATAL_ERROR
+      "Formosa requires ${library}, but this project already defines a different simtsim::real (${location})")
+  endif()
+  get_filename_component(libdir "${library}" DIRECTORY)
+  include("${libdir}/cmake/simtsim/SimtsimConfig.cmake")
+endfunction()
+_formosa_import_simtsim("@FORMOSA_SIMTSIM_LIBRARY@")
+
 get_filename_component(_IMPORT_PREFIX "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 add_library(Formosa::libcomm INTERFACE IMPORTED)
 set_target_properties(Formosa::libcomm PROPERTIES
@@ -25,7 +48,7 @@ add_library(Formosa::formosa-real STATIC IMPORTED)
 set_target_properties(Formosa::formosa-real PROPERTIES
   IMPORTED_LOCATION "${_IMPORT_PREFIX}/lib/libformosa-real.a"
 @FORMOSA_REAL_COVERAGE@
-  INTERFACE_LINK_LIBRARIES "$<LINK_ONLY:Formosa::falloc>;$<LINK_ONLY:Formosa::libcomm>"
+  INTERFACE_LINK_LIBRARIES "$<LINK_ONLY:Formosa::falloc>;$<LINK_ONLY:Formosa::libcomm>@FORMOSA_SIMTSIM_LINK@"
 )
 
 add_library(Formosa::formosa-hal STATIC IMPORTED)

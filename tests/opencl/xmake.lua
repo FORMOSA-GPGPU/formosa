@@ -54,30 +54,36 @@ local qemu_sample = {
   "opencl-shoc-busspeedreadback",
 }
 
--- Runs the cases of the one OpenCL test target it depends on in a QEMU guest
--- against the device on a PCI bus (ilha/qemu.lua, x86_64 Linux only): the
--- target's own test script runs each case with `qemu` set. A case staged under
--- the build directory runs in a sibling copy of it, at the same depth for its
--- relative paths, so its outputs never meet a concurrent original run. Its
--- timeout is four times the original's.
-rule("opencl.qemu", function()
+-- Reuse the source target's host program, inputs and validator. Each backend
+-- gets its own copy of any staged run directory at the original path depth.
+rule("opencl.backend", function()
   on_load(function(target) target:set("kind", "phony") end)
   after_load(function(target)
     import("core.project.config")
     local source = target:dep(table.wrap(target:get("deps"))[1])
     local builddir = path.absolute(config.builddir()) .. "/"
-    local all = config.get("opencl-qemu-all-tests")
+    local backend = target:extraconf("rules", "opencl.backend", "backend")
+    local guest = backend == "qemu"
+    local all = guest and config.get("opencl-qemu-all-tests")
     local sampled = source:name():startswith("opencl-smoke-")
       or table.contains(qemu_sample, source:name())
     for _, name in ipairs(table.wrap(source:get("tests"))) do
-      local conf = table.join(source:extraconf("tests", name) or {}, { qemu = true })
-      if all or (sampled and conf.sm == "simtix.pipelined_sm") then
+      local conf = table.join(source:extraconf("tests", name) or {}, { qemu = guest })
+      -- The fixed SIMTSim geometry matches the default LV configuration.
+      -- Tests that select another LV configuration keep their original device.
+      local baseline = conf.sm == "simtix.pipelined_sm"
+      if
+        all
+        or (guest and sampled and baseline)
+        or (not guest and baseline and not conf.config)
+      then
+        if not guest then conf.real = backend end
         -- Under CI's load the guest run took a median 3.6 times the original's.
-        if conf.run_timeout then conf.run_timeout = conf.run_timeout * 4 end
+        if guest and conf.run_timeout then conf.run_timeout = conf.run_timeout * 4 end
         if conf.rundir and conf.rundir:startswith(builddir) then
-          conf.staged, conf.rundir = conf.rundir, conf.rundir .. ".qemu"
+          conf.staged, conf.rundir = conf.rundir, conf.rundir .. "." .. backend
         end
-        target:add("tests", name, conf)
+        target:add("tests", guest and name or name:gsub("simtix%.pipelined_sm$", backend), conf)
       end
     end
   end)
@@ -110,9 +116,6 @@ target("run-opencl", function()
   add_deps("fw.runfiles", { inherit = false })
 end)
 
--- Every program also runs in the guest, as qemu-opencl-<name>.
-local qemu = is_plat("linux") and is_arch("x86_64")
-
 -- Cases and their native groups belong to their host executable. Each case
 -- runs in its own output directory (benchmark.lua).
 local function program(name, directory, cases, sources)
@@ -144,11 +147,13 @@ local function program(name, directory, cases, sources)
     end)
   end)
 
-  if qemu then
-    target("qemu-opencl-" .. name, function()
-      add_rules("opencl.qemu")
-      add_deps("opencl-" .. name)
-    end)
+  if is_plat("linux") and is_arch("x86_64") then
+    for _, backend in ipairs({ "qemu", "simtsim" }) do
+      target(backend .. "-opencl-" .. name, function()
+        add_rules("opencl.backend", { backend = backend })
+        add_deps("opencl-" .. name)
+      end)
+    end
   end
 end
 

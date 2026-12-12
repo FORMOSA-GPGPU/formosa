@@ -13,6 +13,10 @@ inline void delay() {
     }
 }
 
+__kernel void sample_device_clock(global ulong *out) {
+    out[0] = clock_read_device();
+}
+
 __kernel void test_clock(global ulong *out) {
     // clock_read_device()
     ulong d0 = clock_read_device();

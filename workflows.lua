@@ -431,6 +431,7 @@ local config = {
         "fw/nanolibc/**",
         "fw/rom/**",
         "fw/tinyprintf/**",
+        "hal/src/hal/cp_memory_copy_validation.h",
       },
       depends = { "repo.build", "repo.environment", "lv.device" },
     },
@@ -461,6 +462,10 @@ local config = {
     ["tests.pfreader"] = {
       paths = { "tests/pfreader/**" },
       depends = { "lv.executable", "lv.bindings.workload", "lv.device" },
+    },
+    ["simtsim"] = {
+      paths = { "simtsim/**" },
+      depends = { "repo.environment" },
     },
     ["formosa-llvm"] = {
       paths = { "formosa-llvm/**" },
@@ -662,6 +667,14 @@ local config = {
       depends = { "ilha.platform", "lv.bindings.vfio_user" },
       selectors = { "qemu-ilha-test/*" },
     },
+    ["hal.simtsim"] = {
+      depends = { "hal", "tests.hal" },
+      selectors = { "hal-integration-test.simtsim/*" },
+    },
+    ["opencl.simtsim"] = {
+      depends = { "tests.opencl" },
+      selectors = { "simtsim-opencl-*/**" },
+    },
     ["hal.qemu"] = {
       depends = { "hal", "hal.tests", "tests.hal", "ilha.platform", "lv.bindings.vfio_user" },
       selectors = { "hal-integration-test.pci/*" },
@@ -728,6 +741,10 @@ local config = {
       description = "Validate Vulkan compute with both Simtix SM models.",
       test_suites = { "vulkan.simtix.atomic_sm", "vulkan.simtix.pipelined_sm" },
     },
+    simtsim = {
+      description = "Validate the SIMTSim REAL backend with HAL and OpenCL workloads.",
+      test_suites = { "hal.simtsim", "opencl.simtsim" },
+    },
     hal = {
       description = "Validate firmware, HAL, libcomm, and HAL daemon behavior.",
       test_suites = { "fw.unit", "hal.unit", "libcomm.unit", "hal.daemon", "hal.qemu" },
@@ -782,11 +799,16 @@ local config = {
   },
 }
 
--- QEMU drives the device over Linux VFIO from an x86_64 guest, so its suites
--- exist only on x86_64 Linux.
 if
-  (get_config("plat") or os.host()) ~= "linux" or (get_config("arch") or os.arch()) ~= "x86_64"
+  (get_config("plat") or os.host()) == "linux" and (get_config("arch") or os.arch()) == "x86_64"
 then
+  -- Both the static and shared HAL link the SIMTSim package on x86_64 Linux.
+  table.insert(config.components.hal.depends, "simtsim")
+else
+  config.workflows.simtsim = nil
+  config.test_suites["hal.simtsim"] = nil
+  config.test_suites["opencl.simtsim"] = nil
+  -- QEMU drives the device over Linux VFIO from an x86_64 guest.
   local qemu_suites = { ["ilha.qemu"] = true, ["hal.qemu"] = true, ["opencl.qemu"] = true }
   for name in pairs(qemu_suites) do
     config.test_suites[name] = nil

@@ -151,6 +151,7 @@ function main(output_file, source_dir, module_name)
     { "FSA_NONCACHE_ALLOC_SIZE", hex(get("noncache_alloc_size")) },
     { "FSA_FIRMWARE_STAGING_BASE", hex(get("firmware_staging_base")) },
     { "FSA_FIRMWARE_STAGING_SIZE", hex(get("firmware_staging_size")) },
+    { "FSA_GLOBAL_ALLOC_ALIGN", hex(get("global_alloc_align")) },
     { "FSA_STACK_BASE", hex(get("stack_base")) },
     { "FSA_PER_THREAD_STACK_SIZE", hex(get("per_thread_stack_size")) },
     { "FSA_NONCACHE_REGION_BASE", hex(get("noncache_region_base")) },

@@ -310,7 +310,9 @@ def main():
     if args.readback_library:
         with tempfile.TemporaryDirectory(prefix="formosa-readbacks-") as directory:
             recorded_command = list(command)
-            index = recorded_command.index("--") + 1
+            # A launcher places the host command after its delimiter. Direct
+            # runs start with the host executable itself.
+            index = recorded_command.index("--") + 1 if "--" in recorded_command else 0
             preload = (
                 "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
             )

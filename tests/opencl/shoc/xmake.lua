@@ -329,7 +329,7 @@ target("opencl.shoc-data", function()
     local script = path.join(target:scriptdir(), "generate_inputs.py")
     depend.on_changed(function() os.vrunv("python3", { script, inputs }) end, {
       files = { script },
-      dependfile = target:dependfile("inputs"),
+      dependfile = path.normalize(target:dependfile("inputs")),
       changed = target:is_rebuilt()
         or not os.isfile(path.join(inputs, "matrix.mtx"))
         or not os.isfile(path.join(inputs, "graph.metis")),
@@ -361,7 +361,7 @@ for name, workload in pairs(workloads) do
       for _, kernel in ipairs(workload.kernels or {}) do
         target:add(
           "files",
-          path.join(target:autogendir(), kernel .. "_cl.cpp"),
+          path.join(target:autogendir(), "kernels", kernel .. "_cl.cpp"),
           { always_added = true }
         )
       end
@@ -371,13 +371,13 @@ for name, workload in pairs(workloads) do
       local script = path.join(target:scriptdir(), "embed_kernel.py")
       for _, name in ipairs(workload.kernels or {}) do
         local kernel = path.join(target:scriptdir(), upstream, name .. ".cl")
-        local output = path.join(target:autogendir(), name .. "_cl.cpp")
+        local output = path.join(target:autogendir(), "kernels", name .. "_cl.cpp")
         depend.on_changed(function()
           os.mkdir(path.directory(output))
           os.vrunv("python3", { script, kernel, output, "cl_source_" .. name })
         end, {
           files = { script, kernel },
-          dependfile = target:dependfile(output),
+          dependfile = path.normalize(target:dependfile(output)),
           lastmtime = os.mtime(output),
           changed = target:is_rebuilt(),
         })
@@ -397,10 +397,12 @@ for name, workload in pairs(workloads) do
     end
   end)
   if is_plat("linux") and is_arch("x86_64") then
-    target("qemu-opencl-shoc-" .. name, function()
-      add_rules("opencl.qemu")
-      add_deps("opencl-shoc-" .. name)
-    end)
+    for _, backend in ipairs({ "qemu", "simtsim" }) do
+      target(backend .. "-opencl-shoc-" .. name, function()
+        add_rules("opencl.backend", { backend = backend })
+        add_deps("opencl-shoc-" .. name)
+      end)
+    end
   end
 end
 

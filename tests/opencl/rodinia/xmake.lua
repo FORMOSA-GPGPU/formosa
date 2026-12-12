@@ -356,7 +356,7 @@ target("opencl.rodinia-data", function()
       }
     )
     table.sort(files)
-    local dependfile = target:dependfile("inputs")
+    local dependfile = path.normalize(target:dependfile("inputs"))
     local missing = false
     for _, output in ipairs((depend.load(dependfile) or {}).outputs or {}) do
       if not os.exists(output) then
@@ -530,10 +530,12 @@ for name, workload in pairs(workloads) do
     end)
   end)
   if is_plat("linux") and is_arch("x86_64") then
-    target("qemu-" .. target_name(name), function()
-      add_rules("opencl.qemu")
-      add_deps(target_name(name))
-    end)
+    for _, backend in ipairs({ "qemu", "simtsim" }) do
+      target(backend .. "-" .. target_name(name), function()
+        add_rules("opencl.backend", { backend = backend })
+        add_deps(target_name(name))
+      end)
+    end
   end
 end
 

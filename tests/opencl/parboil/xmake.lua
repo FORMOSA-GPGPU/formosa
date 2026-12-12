@@ -151,7 +151,7 @@ target("opencl.parboil-data", function()
       table.join2(files, kernels[name])
     end
     table.sort(files)
-    local dependfile = target:dependfile("inputs")
+    local dependfile = path.normalize(target:dependfile("inputs"))
     local missing = false
     for _, output in ipairs((depend.load(dependfile) or {}).outputs or {}) do
       if not os.isfile(output) then
@@ -242,9 +242,11 @@ for name, workload in pairs(workloads) do
     end)
   end
   if is_plat("linux") and is_arch("x86_64") then
-    target("qemu-opencl-parboil-" .. name, function()
-      add_rules("opencl.qemu")
-      add_deps("opencl-parboil-" .. name)
-    end)
+    for _, backend in ipairs({ "qemu", "simtsim" }) do
+      target(backend .. "-opencl-parboil-" .. name, function()
+        add_rules("opencl.backend", { backend = backend })
+        add_deps("opencl-parboil-" .. name)
+      end)
+    end
   end
 end

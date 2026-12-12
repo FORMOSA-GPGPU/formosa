@@ -3,8 +3,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Each test reaches the device through the REAL backend FORMOSA_REAL names:
--- the lv daemon by default, or the PCI device in the guest ilha/qemu.lua boots.
-for _, name in ipairs({ "memory-copy", "reboot" }) do
+-- the lv daemon, the PCI device in the guest, or the in-process SIMTSim device.
+local device_tests = { "memory-copy", "reboot" }
+for _, name in ipairs(device_tests) do
   target("hal-" .. name .. "-test", function()
     set_kind("binary")
     add_files("hal_" .. name:gsub("-", "_") .. "_test.cc")
@@ -68,6 +69,21 @@ target("hal-integration-test.lv", function()
   end)
 end)
 
+if is_plat("linux") and is_arch("x86_64") then
+  target("hal-integration-test.simtsim", function()
+    set_kind("phony")
+    for _, name in ipairs(device_tests) do
+      add_deps("hal-" .. name .. "-test")
+      add_tests(name, { run_timeout = 120000 })
+    end
+    on_test(function(target, opt)
+      local binary = target:dep("hal-" .. path.filename(opt.name) .. "-test")
+      opt.runenvs = table.join(opt.runenvs or {}, { FORMOSA_REAL = "simtsim" })
+      return import("testing").run_with(path.absolute(binary:targetfile()), {}, opt)
+    end)
+  end)
+end
+
 if is_plat("linux") then
   -- The same tests on the PCI backend (Linux VFIO) in a QEMU guest
   -- (ilha/qemu.lua, x86_64 only) against the device served over vfio-user;
@@ -77,7 +93,7 @@ if is_plat("linux") then
     set_enabled(is_arch("x86_64"))
     set_kind("phony")
     add_deps("lv", "fw.runfiles")
-    for _, name in ipairs({ "memory-copy", "reboot" }) do
+    for _, name in ipairs(device_tests) do
       add_deps("hal-" .. name .. "-test")
       add_tests(name, { run_timeout = 600000 })
     end

@@ -2,6 +2,27 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local with_simtsim = is_plat("linux") and is_arch("x86_64")
+local simtsim_prefix = os.getenv("FORMOSA_SIMTSIM_PREFIX") or os.getenv("FORMOSA_DEFAULT_SIMTSIM")
+if with_simtsim then
+  add_requires("cmake::Simtsim", {
+    alias = "simtsim",
+    system = true,
+    configs = {
+      search_mode = "config",
+      presets = {
+        Simtsim_DIR = simtsim_prefix
+            and ('"' .. path.join(simtsim_prefix, "lib/cmake/simtsim") .. '"')
+          or nil,
+        -- Xmake imports the probe's linker flags; its temporary depfile path is invalid here.
+        CMAKE_LINK_DEPENDS_USE_LINKER = "OFF",
+      },
+      link_libraries = { "simtsim::real" },
+      envs = { CMAKE_GENERATOR = "Unix Makefiles" },
+    },
+  })
+end
+
 -- Shared host/firmware protocol headers; no host library or firmware dependency.
 target("hal.protocol", function()
   set_kind("headeronly")
@@ -23,6 +44,16 @@ target("formosa-real", function()
   -- The device on a PCI bus (e.g. a QEMU guest), driven from user space
   -- through Linux VFIO.
   if is_plat("linux") then add_files("src/real/pci/pci-driver.cc") end
+  if with_simtsim then
+    add_files("src/real/simtsim/*.cc")
+    add_deps("hal.protocol")
+    add_packages("simtsim", { public = true })
+    after_load(function(target)
+      local library = table.wrap(target:pkg("simtsim"):get("libfiles"))[1]
+      target:add("rpathdirs", path.directory(library), { public = true })
+    end)
+    add_defines("FORMOSA_HAVE_SIMTSIM")
+  end
   add_includedirs("src")
   add_deps("libcomm", "falloc", "ilha-platform-data")
   add_cxxflags("-Wall", "-Wextra", "-Wno-unused-parameter", "-g")
@@ -67,19 +98,25 @@ target("gpufw-embedded", function()
   end)
 end)
 
-target("formosa-hal", function()
-  set_kind("static")
-  add_files("src/hal/hal.cc")
-  add_includedirs("include", { public = true })
-  add_includedirs("src")
-  add_headerfiles("include/(formosa-hal/**.h)")
-  add_deps("formosa-real", "falloc", "ilha-platform-data")
-  add_deps("gpufw-embedded", { inherit = false })
-  after_load(
-    function(target) target:add("includedirs", target:dep("gpufw-embedded"):autogendir()) end
-  )
-  add_cxxflags("-Wall", "-Wextra", "-Wno-unused-parameter", "-g")
-end)
+-- Mesa links the SDK archives by name, so it needs a shared HAL to pull in SIMTSim.
+local hal_kinds = with_simtsim and { "static", "shared" } or { "static" }
+for _, kind in ipairs(hal_kinds) do
+  target(kind == "static" and "formosa-hal" or "formosa-hal-shared", function()
+    set_kind(kind)
+    set_basename("formosa-hal")
+    add_files("src/hal/hal.cc")
+    add_includedirs("include", { public = true })
+    add_includedirs("src")
+    add_headerfiles("include/(formosa-hal/**.h)")
+    add_deps("formosa-real", "falloc", "ilha-platform-data")
+    add_deps("gpufw-embedded", { inherit = false })
+    after_load(
+      function(target) target:add("includedirs", target:dep("gpufw-embedded"):autogendir()) end
+    )
+    add_cxxflags("-Wall", "-Wextra", "-Wno-unused-parameter", "-g")
+    if kind == "shared" then add_shflags("-Wl,--exclude-libs,ALL") end
+  end)
+end
 
 includes("tests/xmake.lua")
 
@@ -87,6 +124,7 @@ target("formosa-sdk", function()
   set_kind("phony")
   add_rules("workflow.install")
   add_deps("formosa-hal", "formosa-real", "falloc", "libcomm")
+  if with_simtsim then add_deps("formosa-hal-shared") end
   on_install(function(target)
     import("target.action.install", { alias = "install_target" })
     for _, name in ipairs(table.wrap(target:get("deps"))) do
@@ -95,6 +133,7 @@ target("formosa-sdk", function()
         bindir = "bin",
         libdir = "lib",
         includedir = "include",
+        packages = false,
       })
     end
     local directory = path.join(target:installdir(), "lib/cmake/Formosa")
@@ -104,6 +143,14 @@ target("formosa-sdk", function()
     end
     local metadata =
       io.readfile(path.join(target:scriptdir(), "cmake/FormosaTargets.install.cmake.in"))
+    local library, link = "", ""
+    if with_simtsim then
+      local pkg = target:dep("formosa-real"):pkg("simtsim")
+      library = table.wrap(pkg:get("libfiles"))[1]
+      link = ";$<LINK_ONLY:simtsim::real>"
+    end
+    metadata = metadata:replace("@FORMOSA_SIMTSIM_LIBRARY@", library, { plain = true })
+    metadata = metadata:replace("@FORMOSA_SIMTSIM_LINK@", link, { plain = true })
     local coverage = is_mode("coverage") and '  INTERFACE_LINK_OPTIONS "--coverage"\n' or ""
     for _, name in ipairs({ "FALLOC", "REAL", "HAL" }) do
       metadata =

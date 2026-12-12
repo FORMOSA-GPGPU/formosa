@@ -96,7 +96,27 @@
         "formosa-llvm-src": "formosa-llvm-src",
         "formosa-mesa-src": "formosa-mesa-src",
         "formosa-pocl-src": "formosa-pocl-src",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "simtsim-src": "simtsim-src"
+      }
+    },
+    "simtsim-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797038417,
+        "narHash": "sha256-d+NGlWMK+VUom4YusQyphXHRNuPOkuZJLIM5RP+YWOw=",
+        "ref": "main",
+        "rev": "d8a5c21777675c1cc77a5a42353909f2bd1e0cfb",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/FORMOSA-GPGPU/simtsim.git"
+      },
+      "original": {
+        "ref": "main",
+        "rev": "d8a5c21777675c1cc77a5a42353909f2bd1e0cfb",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/FORMOSA-GPGPU/simtsim.git"
       }
     },
     "systems": {

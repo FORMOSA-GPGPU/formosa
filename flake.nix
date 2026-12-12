@@ -28,11 +28,15 @@
         "git+https://github.com/FORMOSA-GPGPU/formosa-pocl.git?rev=5d5b8b9e6184938bfe1a5817a48d3e6d8c5fb415&shallow=1&submodules=1";
       flake = false;
     };
-
+    simtsim-src = {
+      url =
+        "git+https://github.com/FORMOSA-GPGPU/simtsim.git?ref=main&rev=d8a5c21777675c1cc77a5a42353909f2bd1e0cfb&shallow=1";
+      flake = false;
+    };
   };
 
   outputs = { self, nixpkgs, flake-utils, formosa-llvm-src, formosa-pocl-src
-    , formosa-mesa-src, ... }:
+    , formosa-mesa-src, simtsim-src, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs {
@@ -40,14 +44,23 @@
           config.allowUnfree = true;
         };
 
+        hasSimtsim = system == "x86_64-linux";
+        simtsim = pkgs.callPackage ./simtsim {
+          src = simtsim-src;
+          formosa-llvm = formosaToolchain.formosa-llvm-unwrapped;
+        };
+
         projectPackages = {
-          hal = import ./hal/default.nix { inherit pkgs; };
+          hal = import ./hal/default.nix {
+            inherit pkgs;
+            simtsim = if hasSimtsim then simtsim else null;
+          };
           perfetto-sdk = pkgs.callPackage ./third-party/perfetto-sdk.nix {
             stdenv = pkgs.gccStdenv;
           };
           pytorch-dlprim =
             import ./pytorch-dlprim/default.nix { inherit pkgs; };
-        };
+        } // pkgs.lib.optionalAttrs hasSimtsim { inherit simtsim; };
 
         gemmaPython = pkgs.python313.withPackages (ps:
           with ps;
@@ -234,6 +247,8 @@
         } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
           VK_DRIVER_FILES =
             "${softwareStacks.formosa-mesa}/share/vulkan/icd.d/formosa_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
+        } // pkgs.lib.optionalAttrs hasSimtsim {
+          FORMOSA_DEFAULT_SIMTSIM = simtsim;
         } // pkgs.lib.optionalAttrs (qemuPackages != { }) {
           FORMOSA_QEMU_GUEST = qemuPackages.formosa-qemu-guest;
           # The guest's PoCL, apart from OCL_ICD_VENDORS so that a local PoCL
@@ -370,6 +385,8 @@
           formosa-mesa = formosaMesaDevShell;
           # Compatibility entry for running Vulkan workloads.
           vulkan-compute = defaultDevShell;
+        } // pkgs.lib.optionalAttrs hasSimtsim {
+          simtsim = import ./simtsim/shell.nix { inherit pkgs simtsim; };
         } // projectDevShells // (import ./formosa-llvm/runtime-shells.nix {
           inherit pkgs;
           toolchain = formosaToolchain;

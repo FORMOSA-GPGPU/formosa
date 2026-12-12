@@ -124,6 +124,16 @@ int main() {
     bool pass = out[1] >= out[0] && out[3] >= out[2] && out[5] >= out[4] &&
                 out[7] >= out[6] && out[9] >= out[8] && out[11] >= out[10];
 
+    cl::Kernel sample(program, "sample_device_clock");
+    sample.setArg(0, outBuffer);
+    queue.enqueueNDRangeKernel(sample, cl::NullRange, cl::NDRange(1),
+                               cl::NDRange(1));
+    cl_ulong next_tick = 0;
+    queue.enqueueReadBuffer(outBuffer, CL_TRUE, 0, sizeof(next_tick),
+                            &next_tick);
+    printPair("device clock across two enqueues", out[1], next_tick);
+    pass = pass && next_tick >= out[1];
+
     std::cout << "\nOverall: " << (pass ? "PASS" : "FAIL") << "\n";
 
     return pass ? 0 : 4;

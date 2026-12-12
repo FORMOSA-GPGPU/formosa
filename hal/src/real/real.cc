@@ -19,6 +19,9 @@ using formosa::real::Backend;
 // pci-driver.cc is built for Linux only.
 const Backend *const kBackends[] = {
     &formosa::real::kLvBackend,
+#ifdef FORMOSA_HAVE_SIMTSIM
+    &formosa::real::kSimtsimBackend,
+#endif
 #if defined(__linux__)
     &formosa::real::kPciBackend,
 #endif

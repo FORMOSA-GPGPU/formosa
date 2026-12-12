@@ -31,11 +31,22 @@ uses, read once, the first time HAL reaches the device in a process:
 | --- | --- | --- |
 | `lv` (default) | The lv simulator, over libcomm | `AGENT_SOCKET_PATH` |
 | `pci` (Linux) | The device on a PCI bus, through VFIO | `FORMOSA_PCI_DEVICE` |
+| `simtsim` (x86_64 Linux) | In-process SIMTSim scalar CPU AOT, four lanes per warp | |
 
 `ilha/qemu.lua` sets `FORMOSA_REAL=pci` for the commands it runs in its guest,
 so the same PoCL and test binaries run on either side. The guest uses the PoCL
 in `FORMOSA_QEMU_POCL`, the dev shell's own by default. Test launchers that start
 an lv fixture set `FORMOSA_REAL=lv` themselves.
+
+With the standard x86_64 Linux SDK and its PoCL driver, run an existing
+OpenCL host directly with `FORMOSA_REAL=simtsim ./my-opencl-program`.
+
+On SIMTSim, `fsa_hal_time_ns()` reads the host monotonic clock in
+nanoseconds. HAL wait deadlines and Mesa Vulkan timestamps use this clock,
+so an interval around a dispatch can include CPU AOT translation and host
+scheduling. A kernel reading the guest cycle counter observes simulated
+instruction progress. Use the HAL clock for elapsed time and the guest
+counter to compare work inside a kernel.
 
 ## Native build and tests
 
@@ -61,9 +72,36 @@ at the same time. `nix build .#hal` builds the SDK as a Nix package using this
 native recipe. The shared PoCL, development shell and Docker environment use
 that package; `nix build .#formosa-sdk-xmake` remains an alias of it.
 
-The installed prefix supplies `lib/cmake/Formosa/FormosaConfig.cmake` for CMake
-consumers, including PoCL. This is a consumer export; native Xmake targets build
-their own source dependencies.
+The installed CMake target `Formosa::formosa-hal` links the static SDK and its
+dependencies for consumers such as PoCL. The x86_64 Linux SDK also provides
+`libformosa-hal.so` for Mesa, whose Meson build looks up HAL by library name.
+The shared library records the SIMTSim dependency at link time.
+
+## Develop with a local SIMTSim
+
+The flake pins the upstream sources and builds the CPU library with CMake.
+`nix build .#simtsim` builds and tests that library on x86_64 Linux.
+To develop the library locally, run the following in an external SIMTSim
+checkout of the `simtsim-src` revision from FORMOSA’s `flake.lock`.
+
+```sh
+export FORMOSA_SOURCE_DIR=/path/to/formosa
+git submodule update --init third-party/fmt third-party/softfloat
+nix develop "$FORMOSA_SOURCE_DIR#simtsim"
+cmake -S . -B build-cpu-aot -G Ninja $cmakeFlags -DCMAKE_INSTALL_PREFIX="$PWD/outputs/simtsim"
+cmake --build build-cpu-aot
+ctest --test-dir build-cpu-aot --output-on-failure
+cmake --install build-cpu-aot
+```
+
+In FORMOSA's `.envrc.local`, set `FORMOSA_SIMTSIM_PREFIX` to that absolute
+install prefix and reload direnv. Configure the local SDK with the `xmake f`
+command above (add `-c` when switching prefixes), then build and install it.
+Its CMake export records the selected library for PoCL. Relink local PoCL
+against that SDK as described below. For subsequent SIMTSim-only changes
+that preserve the C ABI, reinstall the library at the same prefix and launch
+the host again. The `.envrc.local` override applies to local SDK builds.
+Plain `nix build .#hal` uses the flake-pinned library.
 
 ## Use the SDK with local PoCL
 

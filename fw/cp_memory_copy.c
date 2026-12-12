@@ -6,7 +6,6 @@
 
 #include "cp_memory_copy.h"
 
-#include <limits.h>
 #include <stdint.h>
 
 #include "cp_cache.h"
@@ -16,6 +15,7 @@
 #include "cp_dispatch.h"
 #include "cp_hwinfo.h"
 #include "cp_log.h"
+#include "cp_memory_copy_validation.h"
 #include "cp_moving_average.h"
 #include "cp_status.h"
 
@@ -33,38 +33,6 @@ static volatile struct dma_mmio *host_dma_mmio(void) {
 }
 
 #define CP_MEMORY_COPY_TIMEOUT_TICKS pdMS_TO_TICKS(5000)
-
-static bool range_in_window(uint64_t address, uint64_t size, uint64_t base,
-                            uint64_t window_size) {
-  if (size == 0 || address < base) {
-    return false;
-  }
-  return address - base <= window_size &&
-         size <= window_size - (address - base);
-}
-
-static bool valid_memory_range(uint64_t address, uint64_t size) {
-  return range_in_window(address, size, FSA_ONCHIP_GMEM_BASE,
-                         FSA_ONCHIP_GMEM_SIZE) ||
-         /* WGI and the firmware stack remain reserved; the non-cache heap is
-          * a device-visible payload aperture used for synchronization data. */
-         range_in_window(address, size, FSA_NONCACHE_ALLOC_BASE,
-                         FSA_NONCACHE_ALLOC_SIZE) ||
-         range_in_window(address, size, cp_hwinfo_global_alloc_base(),
-                         FSA_GLOBAL_MEM_BASE + FSA_GLOBAL_MEM_SIZE -
-                             cp_hwinfo_global_alloc_base());
-  /* Firmware staging is reserved; never a MemoryCopy destination/source. */
-}
-
-static bool ranges_overlap(uint64_t src, uint64_t dst, uint64_t size) {
-  if (size == 0) {
-    return false;
-  }
-  if (src > UINT64_MAX - size || dst > UINT64_MAX - size) return true;
-  const uint64_t src_end = src + size;
-  const uint64_t dst_end = dst + size;
-  return !(src_end <= dst || dst_end <= src);
-}
 
 static void complete_memory_copy(uint64_t status) {
   cp_publish_completion(memory_copy_state.completion_token,
@@ -121,17 +89,6 @@ static bool uses_device_source(void) {
 
 static bool uses_device_destination(void) {
   return memory_copy_state.dst_domain == kFsaMemoryDomainDevice;
-}
-
-static bool valid_memory_copy_domain_pair(FsaMemoryDomain src_domain,
-                                          FsaMemoryDomain dst_domain) {
-  /* Runtime memory copies support H2D, D2H, and D2D.  H2H is intentionally
-   * invalid because Host DMA is only the host/device transport interface. */
-  return (src_domain == kFsaMemoryDomainHost &&
-          dst_domain == kFsaMemoryDomainDevice) ||
-         (src_domain == kFsaMemoryDomainDevice &&
-          (dst_domain == kFsaMemoryDomainHost ||
-           dst_domain == kFsaMemoryDomainDevice));
 }
 
 static void start_device_dma(void) {
@@ -196,37 +153,10 @@ void cp_memory_copy_submit(const MemoryCopyPacket *packet) {
 
   const FsaMemoryDomain src_domain = (FsaMemoryDomain)packet->src_domain;
   const FsaMemoryDomain dst_domain = (FsaMemoryDomain)packet->dst_domain;
-  if (!valid_memory_copy_domain_pair(src_domain, dst_domain)) {
-    cp_publish_completion(packet->completion_token,
-                          kFsaMemoryCopyStatusInvalidDomainPair);
-    return;
-  }
-  const bool src_is_device = src_domain == kFsaMemoryDomainDevice;
-  const bool dst_is_device = dst_domain == kFsaMemoryDomainDevice;
-
-  const bool size_is_zero = packet->size == 0;
-  const bool host_address_valid =
-      size_is_zero ||
-      ((src_domain == kFsaMemoryDomainHost ? packet->src_addr
-                                           : packet->dst_addr) != 0);
-  const bool device_address_valid =
-      size_is_zero ||
-      (!src_is_device || valid_memory_range(packet->src_addr, packet->size)) &&
-          (!dst_is_device ||
-           valid_memory_range(packet->dst_addr, packet->size));
-  const bool size_valid = packet->size <= INT64_MAX;
-  const bool address_valid =
-      host_address_valid && device_address_valid && size_valid;
-  const bool overlap =
-      src_is_device && dst_is_device &&
-      ranges_overlap(packet->src_addr, packet->dst_addr, packet->size);
-  if (!address_valid || overlap) {
-    const uint64_t result =
-        !address_valid
-            ? (!host_address_valid ? kFsaMemoryCopyStatusInvalidAddress
-                                   : kFsaMemoryCopyStatusInvalidRange)
-            : kFsaMemoryCopyStatusOverlap;
-    cp_publish_completion(packet->completion_token, result);
+  const FsaCompletionResult validation =
+      fsa_validate_copy(packet, cp_hwinfo_global_alloc_base());
+  if (validation != FSA_COMPLETION_RESULT_SUCCESS) {
+    cp_publish_completion(packet->completion_token, validation);
     return;
   }
 

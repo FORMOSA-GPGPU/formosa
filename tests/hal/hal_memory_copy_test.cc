@@ -146,6 +146,35 @@ int main() {
     return 1;
   }
 
+  // Waiting for an empty copy must also observe the preceding D2H copy.
+  const auto host = reinterpret_cast<uintptr_t>(roundtrip.data());
+  const auto dev = kDdrAddress + 0x100;
+  for (const auto &empty : {
+           make_copy(kFsaMemoryDomainHost, host, kFsaMemoryDomainDevice, dev,
+                     0),
+           make_copy(kFsaMemoryDomainDevice, dev, kFsaMemoryDomainHost, host,
+                     0),
+       }) {
+    roundtrip.fill(0);
+    FsaCompletionToken previous = 0;
+    FsaCompletionToken completion = 0;
+    FsaCompletionResult result = FSA_COMPLETION_RESULT_PENDING;
+    if (submit_copy(kFsaMemoryDomainDevice, dev, kFsaMemoryDomainHost, host,
+                    roundtrip.size(), &previous) != kFsaCommandSubmitAccepted ||
+        fsa_cmd_memory_copy(&empty, &completion) != kFsaCommandSubmitAccepted ||
+        fsa_wait_completion(completion, 60000, &result) !=
+            kFsaCompletionWaitSuccess ||
+        result != FSA_COMPLETION_RESULT_SUCCESS ||
+        fsa_poll_completion(previous, &result) != kFsaCompletionPollTerminal ||
+        result != FSA_COMPLETION_RESULT_SUCCESS || roundtrip != input ||
+        fsa_release_completion(previous) != kFsaCompletionReleaseAccepted) {
+      std::cerr << "zero-byte "
+                << (empty.source.domain == kFsaMemoryDomainHost ? "H2D" : "D2H")
+                << " copy failed to retire in order\n";
+      return 1;
+    }
+  }
+
   void *noncache_address = nullptr;
   const int noncache_alloc_status =
       fsa_malloc_noncache(&noncache_address, kCopySize);
