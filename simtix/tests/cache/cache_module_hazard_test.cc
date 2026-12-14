@@ -45,9 +45,12 @@ class CacheModuleHazardTestRunner : public CacheModuleTestRunnerBase {
                   MakeParam(WriteMissPolicy::kWriteAllocate,
                             WriteHitPolicy::kWriteBack, 1, 8, 1, 2, 2);
               param.cache_size_bytes = 128;
-              param.victim_buffer_entries = 2;
               return param;
             }()),
+        reserved_write_buffer_bench_(
+            "reserved_write_buffer_bench",
+            MakeParam(WriteMissPolicy::kWriteNoAllocate,
+                      WriteHitPolicy::kWriteBack, 1, 2, 1, 2, 1)),
         replay_hazard_refill_bench_(
             "replay_hazard_refill_bench",
             [] {
@@ -165,6 +168,7 @@ class CacheModuleHazardTestRunner : public CacheModuleTestRunnerBase {
     write_buffer_pressure_bench_.clock_.write(false);
     response_capacity_bench_.clock_.write(false);
     dirty_refill_deadlock_bench_.clock_.write(false);
+    reserved_write_buffer_bench_.clock_.write(false);
     replay_hazard_refill_bench_.clock_.write(false);
     replay_visibility_bench_.clock_.write(false);
     tag_priority_bench_.clock_.write(false);
@@ -201,6 +205,9 @@ class CacheModuleHazardTestRunner : public CacheModuleTestRunnerBase {
     });
     RunBench("dirty_refill_deadlock_bench", [this] {
       TestDirtyRefillsMakeForwardProgressUnderWriteBufferPressure();
+    });
+    RunBench("reserved_write_buffer_bench", [this] {
+      TestVictimReservationsLeaveAWriteBufferEntry();
     });
     RunBench("replay_hazard_refill_bench", [this] {
       TestBlockedReplayPreventsYoungerRefillEviction();
@@ -947,6 +954,48 @@ class CacheModuleHazardTestRunner : public CacheModuleTestRunnerBase {
     Expect(bench.core_.response_count() >= response_begin + kLineCount,
            "all dirty refills complete with ordered memory responses under "
            "write-buffer pressure");
+  }
+
+  // A write-back, write-no-allocate cache shares its write buffer between
+  // dirty-victim reservations and write misses. If read misses could reserve
+  // every entry, a write miss would wait in the data stage for an entry that
+  // only their refills free, while the refills wait behind it in the
+  // tag-to-data queue.
+  void TestVictimReservationsLeaveAWriteBufferEntry() {
+    CacheBench &bench = reserved_write_buffer_bench_;
+    constexpr size_t kRequestCount = 4;
+    const size_t request_begin = bench.memory_.request_count();
+    const size_t response_begin = bench.core_.response_count();
+    bench.core_.SendRead(0x00, 4);
+    bench.core_.SendRead(0x10, 4);
+    bench.core_.SendWrite(0x20, Sequence(4, 0x20));
+    bench.core_.SendWrite(0x30, Sequence(4, 0x30));
+
+    // Hold memory until both write misses have reached the data stage.
+    for (size_t cycle = 0; cycle < 16; ++cycle) {
+      bench.AdvanceCycle();
+    }
+
+    size_t next_response = request_begin;
+    for (size_t cycle = 0; cycle < 256; ++cycle) {
+      while (next_response < bench.memory_.request_count()) {
+        auto *request = bench.memory_.request(next_response);
+        if (request->is_read()) {
+          bench.memory_.RespondAt(next_response, Sequence(16, 0x40));
+        } else {
+          bench.memory_.RespondAt(next_response);
+        }
+        ++next_response;
+      }
+      if (bench.core_.response_count() >= response_begin + kRequestCount) {
+        break;
+      }
+      bench.AdvanceCycle();
+    }
+
+    Expect(bench.core_.response_count() >= response_begin + kRequestCount,
+           "write misses complete while read misses hold victim "
+           "reservations");
   }
 
   void TestBlockedReplayPreventsYoungerRefillEviction() {
@@ -1756,6 +1805,7 @@ class CacheModuleHazardTestRunner : public CacheModuleTestRunnerBase {
   CacheBench write_buffer_pressure_bench_;
   CacheBench response_capacity_bench_;
   CacheBench dirty_refill_deadlock_bench_;
+  CacheBench reserved_write_buffer_bench_;
   CacheBench replay_hazard_refill_bench_;
   CacheBench replay_visibility_bench_;
   CacheBench tag_priority_bench_;

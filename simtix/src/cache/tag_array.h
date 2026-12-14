@@ -49,6 +49,41 @@ class TagArray {
     uint64_t address = 0;
   };
 
+  /** @brief Way chosen for a missing line, and the line it would displace. */
+  struct InstallWay {
+    Location location;
+    bool has_victim = false;
+    bool is_victim_dirty = false;
+    uint64_t victim_address = 0;
+  };
+
+  /**
+   * @brief Choose the way a missing line would be installed in.
+   *
+   * Changes no tag state. Random replacement draws from its generator, so a
+   * later call may choose another way.
+   *
+   * @param address Byte address in the missing line.
+   * @return Chosen way, or std::nullopt when every way of the set waits for
+   * replays and none can be evicted yet.
+   */
+  std::optional<InstallWay> SelectInstallWay(uint64_t address);
+
+  /**
+   * @brief Install a missing line in a way that SelectInstallWay chose.
+   *
+   * Records the way and its displaced line in the packet. When `await_replay`
+   * is set, core requests cannot hit the line and refills cannot evict it
+   * until the last replay of its MSHR entry probes it.
+   *
+   * @param packet Packet that writes the whole line in the data stage.
+   * @param way Way chosen for the packet's line, with no tag access between.
+   * @param await_replay Whether MSHR packets must observe the line first.
+   * @param dirty Whether the installed line starts dirty.
+   */
+  void Install(Packet *packet, const InstallWay &way, bool await_replay,
+               bool dirty);
+
   size_t EntryCount() const { return tag_array_.size(); }
   bool HasPendingReplayLine() const { return pending_replay_lines_ != 0; }
   std::optional<DirtyLine> ProbeDirtyEntry(size_t index);
@@ -114,7 +149,8 @@ class TagArray {
   std::optional<TagLookupResult> FindTagEntry(uint64_t address);
   std::optional<TagLookupResult> FindInvalidEntry(TagEntry *set);
   std::optional<TagLookupResult> SelectVictim(TagEntry *set);
-  void FillTagEntry(TagEntry *tag_entry, uint64_t address);
+  void FillTagEntry(TagEntry *tag_entry, uint64_t address, bool await_replay,
+                    bool dirty);
 
   const Param config_;
   const size_t num_sets_;

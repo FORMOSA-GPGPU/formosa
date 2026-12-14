@@ -28,7 +28,6 @@
 #include "cache/param.h"
 #include "cache/stats.h"
 #include "cache/tag_array.h"
-#include "cache/victim_buffer.h"
 #include "cache/write_buffer.h"
 #include "tlm_extensions/write_ack.h"
 
@@ -209,10 +208,7 @@ class Cache : public sc_module, public PacketLifecycleIntf {
     bool write_buffer_pending = false;
     size_t write_buffer_pending_entries = 0;
     size_t write_buffer_inflight_entries = 0;
-    bool victim_buffer_pending = false;
-    size_t victim_buffer_reserved_entries = 0;
-    size_t victim_buffer_committed_entries = 0;
-    size_t victim_buffer_inflight_entries = 0;
+    size_t write_buffer_reserved_entries = 0;
     bool atomic_busy = false;
     bool cmd_busy = false;
     CommandSequencer::Phase cmd_phase = CommandSequencer::Phase::kIdle;
@@ -262,6 +258,9 @@ class Cache : public sc_module, public PacketLifecycleIntf {
   Packet *AllocateCoreRequestPacket(tlm::tlm_generic_payload *payload);
   Packet *AllocateWriteBufferPacketFrom(const Packet *source_packet);
   Packet *AllocateVictimPacketFrom(const Packet *refill_packet);
+  bool ReservesVictimEntries() const;
+  bool WritesWholeLine(const Packet &packet) const;
+  bool TryInstallFetchlessMiss(Packet *packet);
   MshrFile::AcceptStatus TryAcceptMiss(Packet *packet,
                                        MshrFile::ProbeStatus probe);
   void RecordAcceptedMshrMiss(MshrFile::AcceptStatus status);
@@ -328,7 +327,6 @@ class Cache : public sc_module, public PacketLifecycleIntf {
   DataArray data_array_;
   MshrFile mshr_file_;
   WriteBuffer write_buffer_;
-  VictimBuffer victim_buffer_;
 
   // Pipelined queues
   tlm::tlm_fifo<Packet *> core_req_queue_;
@@ -344,9 +342,6 @@ class Cache : public sc_module, public PacketLifecycleIntf {
   tlm::tlm_fifo<Packet *> write_buffer_mem_req_queue_;
   tlm::tlm_fifo<Packet *> write_buffer_mem_req_out_queue_;
   tlm::tlm_fifo<Packet *> write_buffer_mem_resp_queue_;
-
-  tlm::tlm_fifo<Packet *> victim_buffer_mem_req_out_queue_;
-  tlm::tlm_fifo<Packet *> victim_buffer_mem_resp_queue_;
 
   tlm::tlm_fifo<Packet *> bypass_req_queue_;
   // Reserve one queue slot per issued MSHR read or bypass request until the tag

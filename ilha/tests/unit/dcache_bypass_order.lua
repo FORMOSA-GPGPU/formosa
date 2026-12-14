@@ -59,7 +59,6 @@ local function build(label)
   dcache.write_hit_policy = dcache.write_hit_policy or "WriteThrough"
   dcache.block_size_bytes = dcache.block_size_bytes or Config.system.cache_block_size
   dcache.non_cacheable_regions = copy(Config.system:effective_non_cacheable_regions())
-  dcache.victim_buffer_entries = dcache.victim_buffer_entries or dcache.mshr_entries
   dcache.controller_pftrace = false
   local l1 = BankedCache(label .. "_l1", dcache)
   local mmio = simple.Initiator(label .. "_mmio")

@@ -92,7 +92,7 @@ class TagArrayTester {
     PacketBuilder p(PacketType::kRefill, addr);
     dut_.Process(p.packet());
     // These tests have no MSHR replay to release the installed line.
-    if (p.packet()->is_hit) {
+    if (p.packet()->location.has_value()) {
       FinishReplay(addr);
     }
     TimeAdvance();
@@ -172,26 +172,28 @@ SCENARIO("Tag array probe", "[cache][tag_array]") {
       auto probe = driver.CoreReq(address);
 
       THEN("the packet is marked as miss") {
-        CHECK_FALSE(probe.packet()->is_hit);
+        CHECK_FALSE(probe.packet()->location.has_value());
       }
     }
 
     WHEN("line A is refilled and probed") {
       auto refill = driver.Refill(address);
 
-      REQUIRE(refill.packet()->is_hit);
-      REQUIRE(refill.packet()->location.set == driver.ToSetIndex(address));
-      REQUIRE(refill.packet()->location.way == 0);
+      REQUIRE(refill.packet()->location.has_value());
+      REQUIRE(refill.packet()->location->set == driver.ToSetIndex(address));
+      REQUIRE(refill.packet()->location->way == 0);
 
       auto args = GENERATE(from_range(all_probe_combinations()));
       CAPTURE(args.packet_type, args.is_write);
 
       auto probe = driver.Probe(args.packet_type, address, args.is_write);
 
-      THEN("the packet is marked as a hit") { CHECK(probe.packet()->is_hit); }
+      THEN("the packet is marked as a hit") {
+        CHECK(probe.packet()->location.has_value());
+      }
       AND_THEN("the packet location points to the correct cache line") {
-        CHECK(probe.packet()->location.set == driver.ToSetIndex(address));
-        CHECK(probe.packet()->location.way == driver.WayOf(address));
+        CHECK(probe.packet()->location->set == driver.ToSetIndex(address));
+        CHECK(probe.packet()->location->way == driver.WayOf(address));
       }
 
       WHEN("same line address is probed") {
@@ -205,12 +207,12 @@ SCENARIO("Tag array probe", "[cache][tag_array]") {
             driver.Probe(args.packet_type, addr_same_line, args.is_write);
 
         THEN("the packet is marked as a hit") {
-          CHECK(probe_same_line.packet()->is_hit);
+          CHECK(probe_same_line.packet()->location.has_value());
         }
         AND_THEN("the packet location points to the correct cache line") {
-          CHECK(probe_same_line.packet()->location.set ==
+          CHECK(probe_same_line.packet()->location->set ==
                 driver.ToSetIndex(addr_same_line));
-          CHECK(probe_same_line.packet()->location.way ==
+          CHECK(probe_same_line.packet()->location->way ==
                 driver.WayOf(address));
         }
       }
@@ -226,7 +228,7 @@ SCENARIO("Tag array probe", "[cache][tag_array]") {
         auto core_req_same_set = driver.CoreReq(addr_same_set, is_write);
 
         THEN("the packet is marked as a miss") {
-          CHECK_FALSE(core_req_same_set.packet()->is_hit);
+          CHECK_FALSE(core_req_same_set.packet()->location.has_value());
         }
       }
     }
@@ -245,7 +247,7 @@ SCENARIO("Tag array write-back hit marks line dirty", "[cache][tag_array]") {
       auto probe = driver.CoreReq(addr_a, true);
 
       THEN("the packet is marked as a hit and the line is marked dirty") {
-        CHECK(probe.packet()->is_hit);
+        CHECK(probe.packet()->location.has_value());
         CHECK(driver.IsDirty(addr_a));
       }
 
@@ -256,7 +258,7 @@ SCENARIO("Tag array write-back hit marks line dirty", "[cache][tag_array]") {
             driver.Probe(args.packet_type, addr_a, args.is_write);
 
         THEN("the packet is marked as a hit and the line remains dirty") {
-          CHECK(probe_again.packet()->is_hit);
+          CHECK(probe_again.packet()->location.has_value());
           CHECK(driver.IsDirty(addr_a));
         }
       }
@@ -279,7 +281,7 @@ SCENARIO("Tag array write-through hit does not mark line dirty",
       auto probe = driver.Probe(args.packet_type, addr_a, args.is_write);
 
       THEN("the packet is marked as a hit and the line remains clean") {
-        CHECK(probe.packet()->is_hit);
+        CHECK(probe.packet()->location.has_value());
         CHECK_FALSE(driver.IsDirty(addr_a));
       }
     }
@@ -312,17 +314,17 @@ SCENARIO("Tag array refill uses invalid ways before eviction",
         CHECK_FALSE(refill_b.packet()->is_victim_dirty);
         CHECK(refill_a.packet()->victim_address == 0);
         CHECK(refill_b.packet()->victim_address == 0);
-        CHECK(refill_a.packet()->location.set == driver.ToSetIndex(addr_a));
-        CHECK(refill_b.packet()->location.set == driver.ToSetIndex(addr_b));
-        CHECK(refill_a.packet()->location.way == 0);
-        CHECK(refill_b.packet()->location.way == 1);
+        CHECK(refill_a.packet()->location->set == driver.ToSetIndex(addr_a));
+        CHECK(refill_b.packet()->location->set == driver.ToSetIndex(addr_b));
+        CHECK(refill_a.packet()->location->way == 0);
+        CHECK(refill_b.packet()->location->way == 1);
 
         auto probe_a = driver.CoreReq(addr_a);
         auto probe_b = driver.CoreReq(addr_b);
-        CHECK(probe_a.packet()->is_hit);
-        CHECK(probe_b.packet()->is_hit);
-        CHECK(probe_a.packet()->location.way == 0);
-        CHECK(probe_b.packet()->location.way == 1);
+        CHECK(probe_a.packet()->location.has_value());
+        CHECK(probe_b.packet()->location.has_value());
+        CHECK(probe_a.packet()->location->way == 0);
+        CHECK(probe_b.packet()->location->way == 1);
       }
 
       AND_WHEN("both lines are clean") {
@@ -334,17 +336,21 @@ SCENARIO("Tag array refill uses invalid ways before eviction",
 
           THEN("the packet should report a victim") {
             CHECK_FALSE(refill_c.packet()->is_victim_dirty);
-            CHECK(refill_c.packet()->location.set == driver.ToSetIndex(addr_c));
+            CHECK(refill_c.packet()->location->set ==
+                  driver.ToSetIndex(addr_c));
             if (replacement_policy != ReplacementPolicy::kRandom) {
               CHECK(refill_c.packet()->victim_address == addr_a);
-              CHECK(refill_c.packet()->location.way == 0);
+              CHECK(refill_c.packet()->location->way == 0);
             }
           }
 
           AND_THEN("one previous line is evicted") {
-            const bool a_hit = driver.CoreReq(addr_a).packet()->is_hit;
-            const bool b_hit = driver.CoreReq(addr_b).packet()->is_hit;
-            const bool c_hit = driver.CoreReq(addr_c).packet()->is_hit;
+            const bool a_hit =
+                driver.CoreReq(addr_a).packet()->location.has_value();
+            const bool b_hit =
+                driver.CoreReq(addr_b).packet()->location.has_value();
+            const bool c_hit =
+                driver.CoreReq(addr_c).packet()->location.has_value();
 
             CHECK(c_hit);
             CHECK(a_hit != b_hit);
@@ -357,8 +363,8 @@ SCENARIO("Tag array refill uses invalid ways before eviction",
         auto write_b = driver.Replay(addr_b, true);
 
         THEN("both lines should be hits") {
-          REQUIRE(write_a.packet()->is_hit);
-          REQUIRE(write_b.packet()->is_hit);
+          REQUIRE(write_a.packet()->location.has_value());
+          REQUIRE(write_b.packet()->location.has_value());
         }
 
         AND_WHEN("a third line mapping to the same set is refilled") {
@@ -369,17 +375,21 @@ SCENARIO("Tag array refill uses invalid ways before eviction",
 
           THEN("the packet should report a dirty victim") {
             CHECK(refill_c.packet()->is_victim_dirty);
-            CHECK(refill_c.packet()->location.set == driver.ToSetIndex(addr_c));
+            CHECK(refill_c.packet()->location->set ==
+                  driver.ToSetIndex(addr_c));
             if (replacement_policy != ReplacementPolicy::kRandom) {
               CHECK(refill_c.packet()->victim_address == addr_a);
-              CHECK(refill_c.packet()->location.way == 0);
+              CHECK(refill_c.packet()->location->way == 0);
             }
           }
 
           AND_THEN("one previous line is evicted") {
-            const bool a_hit = driver.CoreReq(addr_a).packet()->is_hit;
-            const bool b_hit = driver.CoreReq(addr_b).packet()->is_hit;
-            const bool c_hit = driver.CoreReq(addr_c).packet()->is_hit;
+            const bool a_hit =
+                driver.CoreReq(addr_a).packet()->location.has_value();
+            const bool b_hit =
+                driver.CoreReq(addr_b).packet()->location.has_value();
+            const bool c_hit =
+                driver.CoreReq(addr_c).packet()->location.has_value();
 
             CHECK(c_hit);
             CHECK(a_hit != b_hit);
@@ -412,8 +422,8 @@ SCENARIO("Tag array random replacement is reproducible for a fixed seed",
       auto second_refill = second_driver.Refill(addresses[index]);
 
       if (index >= 2) {
-        first_victims.push_back(first_refill.packet()->location.way);
-        second_victims.push_back(second_refill.packet()->location.way);
+        first_victims.push_back(first_refill.packet()->location->way);
+        second_victims.push_back(second_refill.packet()->location->way);
       }
     }
 
@@ -451,10 +461,10 @@ SCENARIO("Tag array LRU replacement policy evicts the least recently used line",
 
       THEN("line B should be evicted") {
         CHECK(refill_c.packet()->victim_address == addr_b);
-        CHECK(refill_c.packet()->location.way == 1);
-        CHECK(driver.CoreReq(addr_a).packet()->is_hit);
-        CHECK_FALSE(driver.CoreReq(addr_b).packet()->is_hit);
-        CHECK(driver.CoreReq(addr_c).packet()->is_hit);
+        CHECK(refill_c.packet()->location->way == 1);
+        CHECK(driver.CoreReq(addr_a).packet()->location.has_value());
+        CHECK_FALSE(driver.CoreReq(addr_b).packet()->location.has_value());
+        CHECK(driver.CoreReq(addr_c).packet()->location.has_value());
       }
     }
   }
@@ -484,24 +494,24 @@ SCENARIO("Tag array FIFO replacement policy evicts the first line filled",
 
         THEN("line A should be evicted") {
           CHECK(refill_c.packet()->victim_address == addr_a);
-          CHECK(refill_c.packet()->location.way == 0);
-          CHECK_FALSE(driver.CoreReq(addr_a).packet()->is_hit);
-          CHECK(driver.CoreReq(addr_b).packet()->is_hit);
-          CHECK(driver.CoreReq(addr_c).packet()->is_hit);
+          CHECK(refill_c.packet()->location->way == 0);
+          CHECK_FALSE(driver.CoreReq(addr_a).packet()->location.has_value());
+          CHECK(driver.CoreReq(addr_b).packet()->location.has_value());
+          CHECK(driver.CoreReq(addr_c).packet()->location.has_value());
         }
       }
 
       AND_WHEN("line A is accessed again before refilling line C") {
-        REQUIRE(driver.CoreReq(addr_a).packet()->is_hit);
+        REQUIRE(driver.CoreReq(addr_a).packet()->location.has_value());
 
         auto refill_c = driver.Refill(addr_c);
 
         THEN("line A should still be evicted") {
           CHECK(refill_c.packet()->victim_address == addr_a);
-          CHECK(refill_c.packet()->location.way == 0);
-          CHECK_FALSE(driver.CoreReq(addr_a).packet()->is_hit);
-          CHECK(driver.CoreReq(addr_b).packet()->is_hit);
-          CHECK(driver.CoreReq(addr_c).packet()->is_hit);
+          CHECK(refill_c.packet()->location->way == 0);
+          CHECK_FALSE(driver.CoreReq(addr_a).packet()->location.has_value());
+          CHECK(driver.CoreReq(addr_b).packet()->location.has_value());
+          CHECK(driver.CoreReq(addr_c).packet()->location.has_value());
         }
       }
     }
@@ -527,15 +537,15 @@ SCENARIO("Tag array set index can skip low line-address bits",
       auto refill_b = driver.Refill(addr_b);
 
       THEN("both occupy the same set as distinct tags") {
-        CHECK(refill_a.packet()->is_hit);
-        CHECK(refill_b.packet()->is_hit);
-        CHECK(refill_a.packet()->location.set == driver.ToSetIndex(addr_a));
-        CHECK(refill_b.packet()->location.set == driver.ToSetIndex(addr_b));
-        CHECK(refill_a.packet()->location.way !=
-              refill_b.packet()->location.way);
-        CHECK(driver.CoreReq(addr_a).packet()->is_hit);
-        CHECK(driver.CoreReq(addr_b).packet()->is_hit);
-        CHECK_FALSE(driver.CoreReq(addr_c).packet()->is_hit);
+        CHECK(refill_a.packet()->location.has_value());
+        CHECK(refill_b.packet()->location.has_value());
+        CHECK(refill_a.packet()->location->set == driver.ToSetIndex(addr_a));
+        CHECK(refill_b.packet()->location->set == driver.ToSetIndex(addr_b));
+        CHECK(refill_a.packet()->location->way !=
+              refill_b.packet()->location->way);
+        CHECK(driver.CoreReq(addr_a).packet()->location.has_value());
+        CHECK(driver.CoreReq(addr_b).packet()->location.has_value());
+        CHECK_FALSE(driver.CoreReq(addr_c).packet()->location.has_value());
       }
     }
   }

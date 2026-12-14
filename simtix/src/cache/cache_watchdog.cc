@@ -78,10 +78,7 @@ Cache::WatchdogSnapshot Cache::MakeWatchdogSnapshot() const {
       .write_buffer_pending = write_buffer_.HasPendingWork(),
       .write_buffer_pending_entries = write_buffer_.PendingEntryCount(),
       .write_buffer_inflight_entries = write_buffer_.InflightEntryCount(),
-      .victim_buffer_pending = victim_buffer_.HasPendingWork(),
-      .victim_buffer_reserved_entries = victim_buffer_.ReservedEntryCount(),
-      .victim_buffer_committed_entries = victim_buffer_.CommittedEntryCount(),
-      .victim_buffer_inflight_entries = victim_buffer_.InflightEntryCount(),
+      .write_buffer_reserved_entries = write_buffer_.ReservedEntryCount(),
       .atomic_busy = atomic_sequencer_.IsBusy() || atomic_write_latch_.IsBusy(),
       .cmd_busy = cmd_sequencer_.IsBusy(),
       .cmd_phase = cmd_sequencer_.phase,
@@ -101,7 +98,7 @@ bool Cache::HasWatchdogPendingWork(const WatchdogSnapshot &snapshot) const {
          snapshot.mem_resp > 0 || snapshot.mem_inflight_packets > 0 ||
          snapshot.line_escape_hazards > 0 || snapshot.mshr_pending ||
          snapshot.mshr_replay || snapshot.write_buffer_pending ||
-         snapshot.victim_buffer_pending || snapshot.atomic_busy ||
+         snapshot.write_buffer_reserved_entries != 0 || snapshot.atomic_busy ||
          snapshot.cmd_busy;
 }
 
@@ -124,13 +121,8 @@ bool Cache::WatchdogSnapshotsEqual(const WatchdogSnapshot &lhs,
          lhs.write_buffer_pending_entries == rhs.write_buffer_pending_entries &&
          lhs.write_buffer_inflight_entries ==
              rhs.write_buffer_inflight_entries &&
-         lhs.victim_buffer_pending == rhs.victim_buffer_pending &&
-         lhs.victim_buffer_reserved_entries ==
-             rhs.victim_buffer_reserved_entries &&
-         lhs.victim_buffer_committed_entries ==
-             rhs.victim_buffer_committed_entries &&
-         lhs.victim_buffer_inflight_entries ==
-             rhs.victim_buffer_inflight_entries &&
+         lhs.write_buffer_reserved_entries ==
+             rhs.write_buffer_reserved_entries &&
          lhs.atomic_busy == rhs.atomic_busy && lhs.cmd_busy == rhs.cmd_busy &&
          lhs.cmd_phase == rhs.cmd_phase && lhs.cmd_active == rhs.cmd_active &&
          lhs.cmd_scan_address == rhs.cmd_scan_address &&
@@ -198,8 +190,7 @@ void Cache::CheckDeadlockWatchdog() {
         "threshold={} last_progress={} last_block={} external_wait={} "
         "q_core_req={} q_tag_resp={} q_mshr_mem={} q_mshr_notify={} "
         "q_mshr_replay={} q_wb_in={} q_wb_out={} q_wb_resp={} q_bypass={} "
-        "q_mem_resp={} inflight={} hazards={} victim_reserved={} "
-        "victim_committed={} victim_inflight={}",
+        "q_mem_resp={} inflight={} hazards={} wb_reserved={}",
         name(), deadlock_watchdog_.stalled_cycles,
         deadlock_watchdog_.threshold_cycles,
         deadlock_watchdog_.last_progress_reason,
@@ -210,9 +201,7 @@ void Cache::CheckDeadlockWatchdog() {
         snapshot.write_buffer_mem_req, snapshot.write_buffer_mem_req_out,
         snapshot.write_buffer_mem_resp, snapshot.bypass_req, snapshot.mem_resp,
         snapshot.mem_inflight_packets, snapshot.line_escape_hazards,
-        snapshot.victim_buffer_reserved_entries,
-        snapshot.victim_buffer_committed_entries,
-        snapshot.victim_buffer_inflight_entries);
+        snapshot.write_buffer_reserved_entries);
   }
 
   LV_ERROR(
@@ -220,8 +209,7 @@ void Cache::CheckDeadlockWatchdog() {
       "threshold={} last_progress={} last_block={} external_wait={} "
       "q_core_req={} q_tag_resp={} q_mshr_mem={} q_mshr_notify={} "
       "q_mshr_replay={} q_wb_in={} q_wb_out={} q_wb_resp={} q_bypass={} "
-      "q_mem_resp={} inflight={} hazards={} victim_reserved={} "
-      "victim_committed={} victim_inflight={}",
+      "q_mem_resp={} inflight={} hazards={} wb_reserved={}",
       name(), deadlock_watchdog_.stalled_cycles,
       deadlock_watchdog_.threshold_cycles,
       deadlock_watchdog_.last_progress_reason,
@@ -232,9 +220,7 @@ void Cache::CheckDeadlockWatchdog() {
       snapshot.write_buffer_mem_req, snapshot.write_buffer_mem_req_out,
       snapshot.write_buffer_mem_resp, snapshot.bypass_req, snapshot.mem_resp,
       snapshot.mem_inflight_packets, snapshot.line_escape_hazards,
-      snapshot.victim_buffer_reserved_entries,
-      snapshot.victim_buffer_committed_entries,
-      snapshot.victim_buffer_inflight_entries);
+      snapshot.write_buffer_reserved_entries);
 }
 
 }  // namespace simtix::cache

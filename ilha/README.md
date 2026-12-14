@@ -104,6 +104,17 @@ Parameter annotations provide LuaLS completion and navigation; system fields
 are inferred from the defaults table. CacheController is wired inside the SM
 and is not an `sm.param` field.
 
+`system.shared_cache` holds the shared L2's `simtix.Cache.Param` fields. A
+cache's write buffer holds both the writes it issues and the dirty victims it
+evicts: in a write-back cache each outstanding primary miss reserves one entry
+for its victim, and a reservation never takes the last entry, so a write-back
+cache needs at least two entries and `mshr_entries + 1` to let every MSHR entry
+reserve. `ilha.config` sets `system.shared_cache.write_buffer_entries` to
+`mshr_entries + 1` (17) when it loads, so overriding `mshr_entries` alone keeps
+17 entries; set `write_buffer_entries` along with it. A WriteBack D-cache in
+`simtix.pipelined_sm` defaults to four MSHR entries and one write buffer entry
+more than its MSHR count.
+
 ## Compose and run the system in Lua
 
 A custom runner can apply overrides directly before constructing the system:

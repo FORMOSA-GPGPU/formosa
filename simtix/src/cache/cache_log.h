@@ -193,10 +193,6 @@ inline const char *PacketTypeName(PacketType type) {
       return "replay";
     case PacketType::kMshrReadReq:
       return "mshr_read_req";
-    case PacketType::kVictimWriteReq:
-      return "victim_write_req";
-    case PacketType::kVictimWriteResp:
-      return "victim_write_resp";
     case PacketType::kMemWriteReq:
       return "mem_write_req";
     case PacketType::kMemWriteResp:

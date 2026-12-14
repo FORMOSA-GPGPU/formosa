@@ -37,9 +37,9 @@ class DataArray {
   };
 
   /**
-   * @brief Process a cache-hit packet through the data array.
+   * @brief Access the data array at the packet's assigned location.
    *
-   * @param packet Packet already annotated with hit and location metadata.
+   * @param packet Packet the tag stage assigned a cache location.
    * @param victim_buffer Optional caller-owned buffer for a dirty victim block.
    * @return Result describing access success and dirty-victim generation.
    */

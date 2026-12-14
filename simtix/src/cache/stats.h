@@ -23,6 +23,7 @@ struct Stats : lv::stats::Group {
   Metric total_misses;
   Metric primary_misses;
   Metric secondary_misses;
+  Metric fetchless_misses;
   Metric total_evictions;
   Formula<Integer> total_requests;
   Formula<Real> hit_rate;
@@ -49,6 +50,11 @@ struct Stats : lv::stats::Group {
                 "Number of misses that allocate a new MSHR entry"),
         LV_STAT(secondary_misses,
                 "Number of misses merged into an existing MSHR entry"),
+        LV_STAT(fetchless_misses,
+                "Write misses with no MSHR entry for their line that install "
+                "the line without reading it from memory, because the write "
+                "covers the whole line; each also counts in total_misses, and "
+                "none in primary_misses or secondary_misses"),
         LV_STAT(total_evictions, "Total number of cache lines evicted"),
         LV_STAT(total_requests, "Total number of requests"),
         LV_STAT(hit_rate,

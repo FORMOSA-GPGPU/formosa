@@ -35,6 +35,9 @@ local cache = BankedCache("cache", {
   ways = 1,
   write_hit_policy = "WriteBack",
   write_miss_policy = "WriteAllocate",
+  -- One entry per MSHR entry for dirty victims, plus the one no reservation
+  -- takes, so all four MSHR entries of a bank can hold misses.
+  write_buffer_entries = 5,
   replacement_policy = "fifo",
 })
 
@@ -133,6 +136,7 @@ local counters = {
   "total_misses",
   "primary_misses",
   "secondary_misses",
+  "fetchless_misses",
   "total_evictions",
   "total_requests",
 }
@@ -158,11 +162,20 @@ local function assert_aggregate()
   return expected, toml
 end
 
+-- A whole-line write miss in bank 0 installs its line without a fill.
+local whole_line = {}
+for i = 1, BLOCK do
+  whole_line[i] = i
+end
+write_line(0x400, whole_line, "whole-line write miss")
+
 -- Single-cache counters are the oracle; only the composite's reduction is
--- under test. Check the traffic exercises nonzero bypass and merged counters.
+-- under test. Check the traffic exercises nonzero bypass, merged and
+-- fetchless counters.
 local totals, toml = assert_aggregate()
 assert(totals.total_non_cacheable_requests > 0)
 assert(totals.secondary_misses > 0)
+assert(totals.fetchless_misses > 0)
 local mean_rate = 0
 for bank = 0, 2 do
   mean_rate = mean_rate + metric(toml, "cache.bank" .. bank .. ".hit_rate") / 3

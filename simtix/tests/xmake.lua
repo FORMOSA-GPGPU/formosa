@@ -220,7 +220,6 @@ for _, name in ipairs({
   "mshr_file",
   "mshr_file_module",
   "write_buffer_module",
-  "victim_buffer_module",
   "cache_module_basic",
   "cache_module_memory_response",
   "cache_module_hazard",

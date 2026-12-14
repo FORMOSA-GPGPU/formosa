@@ -33,6 +33,33 @@ size_t WriteBuffer::InflightEntryCount() const {
   return inflight_entries_.size();
 }
 
+size_t WriteBuffer::ReservedEntryCount() const { return reserved_entries_; }
+
+bool WriteBuffer::TryReserve() {
+  if (reserved_entries_ + 1 >= config_.write_buffer_entries ||
+      !HasFreeEntry()) {
+    return false;
+  }
+  ++reserved_entries_;
+  CheckInvariants();
+  return true;
+}
+
+void WriteBuffer::CommitReservation(Packet *packet) {
+  assert(packet != nullptr);
+  assert(packet->type == PacketType::kMemWriteReq);
+  assert(reserved_entries_ > 0);
+  --reserved_entries_;
+  pending_entries_.push_back(packet);
+  CheckInvariants();
+}
+
+void WriteBuffer::CancelReservation() {
+  assert(reserved_entries_ > 0);
+  --reserved_entries_;
+  CheckInvariants();
+}
+
 void WriteBuffer::Tick() {
   ProcessMemResp();
   ProcessWriteRequest();
@@ -92,7 +119,7 @@ void WriteBuffer::ProcessMemResp() {
 }
 
 bool WriteBuffer::HasFreeEntry() const {
-  return Occupancy() < config_.write_buffer_entries;
+  return Occupancy() + reserved_entries_ < config_.write_buffer_entries;
 }
 
 size_t WriteBuffer::Occupancy() const {
@@ -101,7 +128,9 @@ size_t WriteBuffer::Occupancy() const {
 
 void WriteBuffer::CheckInvariants() const {
   assert(inflight_entries_.size() <= config_.write_buffer_entries);
-  assert(Occupancy() <= config_.write_buffer_entries);
+  assert(Occupancy() + reserved_entries_ <= config_.write_buffer_entries);
+  assert(reserved_entries_ == 0 ||
+         reserved_entries_ < config_.write_buffer_entries);
 }
 
 }  // namespace simtix::cache

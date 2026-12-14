@@ -109,11 +109,10 @@ bool Cache::HasPendingDataPathWork() const {
          write_buffer_mem_req_out_queue_.used() > 0 ||
          write_buffer_mem_resp_queue_.used() > 0 ||
          write_buffer_.HasPendingWork() ||
-         victim_buffer_mem_req_out_queue_.used() > 0 ||
-         victim_buffer_mem_resp_queue_.used() > 0 ||
-         victim_buffer_.HasPendingWork() || bypass_req_queue_.used() > 0 ||
-         mem_response_slots_in_use_ != 0 || mem_resp_queue_.used() > 0 ||
-         !mem_inflight_packets_.empty() || !line_escape_hazards_.empty();
+         write_buffer_.ReservedEntryCount() != 0 ||
+         bypass_req_queue_.used() > 0 || mem_response_slots_in_use_ != 0 ||
+         mem_resp_queue_.used() > 0 || !mem_inflight_packets_.empty() ||
+         !line_escape_hazards_.empty();
 }
 
 /**
@@ -126,11 +125,9 @@ bool Cache::HasPendingCommandWritebackWork() const {
          write_buffer_mem_req_out_queue_.used() > 0 ||
          write_buffer_mem_resp_queue_.used() > 0 ||
          write_buffer_.HasPendingWork() ||
-         victim_buffer_mem_req_out_queue_.used() > 0 ||
-         victim_buffer_mem_resp_queue_.used() > 0 ||
-         victim_buffer_.HasPendingWork() || mem_response_slots_in_use_ != 0 ||
-         mem_resp_queue_.used() > 0 || !mem_inflight_packets_.empty() ||
-         !line_escape_hazards_.empty();
+         write_buffer_.ReservedEntryCount() != 0 ||
+         mem_response_slots_in_use_ != 0 || mem_resp_queue_.used() > 0 ||
+         !mem_inflight_packets_.empty() || !line_escape_hazards_.empty();
 }
 
 /**

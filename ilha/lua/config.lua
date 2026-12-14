@@ -54,8 +54,12 @@ local SystemConfig = {
     stats_jsonl = false,
   },
 }
--- Each primary miss reserves a victim slot, so fewer slots cap MSHR use.
-SystemConfig.shared_cache.victim_buffer_entries = SystemConfig.shared_cache.mshr_entries
+-- Each outstanding primary miss reserves a write-buffer entry for its dirty
+-- victim. A reservation never takes the last entry, so one entry beyond the
+-- MSHR count lets every MSHR entry reserve one. More entries let more victim
+-- writes overlap refills, which interleaves reads and writes on the DRAM bus
+-- and slows streaming writes.
+SystemConfig.shared_cache.write_buffer_entries = SystemConfig.shared_cache.mshr_entries + 1
 SystemConfig.__index = SystemConfig
 
 --- APCCAS2026 is the complete default configuration. Runners apply file and

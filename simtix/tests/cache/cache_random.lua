@@ -109,7 +109,6 @@ local cache = simtix.Cache("cache", {
   mshr_entries = 2,
   mshr_subentries = 4,
   write_buffer_entries = 2,
-  victim_buffer_entries = 2,
   pipeline_queue_size = 1,
 })
 

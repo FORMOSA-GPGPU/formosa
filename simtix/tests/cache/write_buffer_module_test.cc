@@ -142,7 +142,64 @@ class WriteBufferModuleTester : public sc_core::sc_module {
     Expect(!HasMemReq(), "all memory requests are drained");
     Expect(WriteQueueEmpty(), "write input queue is empty");
 
+    RunReservations();
+
     sc_core::sc_stop();
+  }
+
+  // Reserved entries are kept from input writes, and the last entry is never
+  // reserved.
+  void RunReservations() {
+    Expect(dut_.TryReserve(), "an empty buffer reserves an entry");
+    Expect(!dut_.TryReserve(), "a reservation never takes the last entry");
+
+    Packet *input = MakeWrite(0x400, 0x40);
+    PutWrite(input);
+    AdvanceCycle();
+    Expect(WriteQueueEmpty(), "an input write takes the unreserved entry");
+    Packet *input_req = GetMemReq();
+    Expect(input_req == input, "the input write issues to memory");
+
+    Packet *waiting = MakeWrite(0x500, 0x50);
+    PutWrite(waiting);
+    AdvanceCycle();
+    Expect(WriteFrontIs(waiting),
+           "an input write waits while the other entry is reserved");
+
+    Packet *victim = MakeWrite(0x600, 0x60);
+    dut_.CommitReservation(victim);
+    Expect(!dut_.TryReserve(),
+           "a reservation waits while every entry holds a write");
+    PutMemResp(input_req);
+    AdvanceCycle();
+    Expect(GetMemReq() == victim,
+           "the committed write issues ahead of the waiting input write");
+    Expect(WriteQueueEmpty(),
+           "the waiting input write takes the entry the response freed");
+    PutMemResp(victim);
+    AdvanceCycle();
+
+    Packet *waiting_req = GetMemReq();
+    Expect(waiting_req == waiting, "the waiting input write issues");
+    PutMemResp(waiting_req);
+    AdvanceCycle();
+
+    Expect(dut_.TryReserve(), "a drained buffer reserves an entry");
+    dut_.CancelReservation();
+    Expect(dut_.ReservedEntryCount() == 0, "a cancel releases the entry");
+    Packet *first = MakeWrite(0x700, 0x70);
+    Packet *second = MakeWrite(0x800, 0x80);
+    PutWrite(first);
+    PutWrite(second);
+    AdvanceCycle();
+    AdvanceCycle();
+    Expect(WriteQueueEmpty(), "input writes use the cancelled entry");
+    Packet *first_req = GetMemReq();
+    PutMemResp(first_req);
+    AdvanceCycle();
+    PutMemResp(GetMemReq());
+    AdvanceCycle();
+    Expect(!dut_.HasPendingWork(), "all reservation writes drain");
   }
 
   Packet *MakeWrite(uint64_t address, uint8_t seed,

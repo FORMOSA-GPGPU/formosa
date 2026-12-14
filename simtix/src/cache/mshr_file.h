@@ -18,7 +18,6 @@
 
 #include "cache/packet.h"
 #include "cache/param.h"
-#include "cache/victim_reservation.h"
 
 namespace simtix::cache {
 
@@ -75,11 +74,9 @@ class MshrCore {
    * @pre `packet` and `packet->GetTlmGp()` are non-null.
    * @param entry The free MSHR entry to allocate.
    * @param packet The original miss packet.
-   * @param reservation Victim-buffer capacity reserved for this miss.
    * @return Memory read address and generation-protected MSHR identity.
    */
-  PrimaryMissAllocation AllocatePrimaryMiss(MshrEntry *entry, Packet *packet,
-                                            VictimReservation reservation);
+  PrimaryMissAllocation AllocatePrimaryMiss(MshrEntry *entry, Packet *packet);
 
   /**
    * @brief Merge a read or write miss into an existing MSHR entry.
@@ -94,17 +91,9 @@ class MshrCore {
   /**
    * @brief Mark an MSHR entry as ready after refill data has committed.
    *
-   * @pre The entry no longer owns a victim reservation.
    * @param id Generation-protected MSHR entry identity.
    */
   void NotifyRefill(MshrId id);
-
-  /**
-   * @brief Transfer victim reservation ownership out of an MSHR entry.
-   * @param id Generation-protected MSHR entry identity.
-   * @return Move-only reservation previously owned by the entry.
-   */
-  VictimReservation TakeVictimReservation(MshrId id);
 
   /**
    * @brief Check whether any refilled entry still has replay packets to drain.
@@ -154,7 +143,6 @@ class MshrCore {
     uint64_t generation = 0;
     // ProbeMiss caps merges at mshr_subentries.
     std::vector<Packet *> sub_entries;
-    std::optional<VictimReservation> victim_reservation;
 
     MshrEntry(size_t index, size_t max_sub_entries);
     void Reset();
@@ -254,15 +242,9 @@ class MshrFile : public sc_core::sc_module {
    * packet at its own backpressure boundary.
    *
    * @param packet Core request packet that missed in the tag array.
-   * @param reservation Required for primary misses and null for secondary
-   * misses. Ownership moves into the allocated MSHR entry on success.
    * @return The accepted miss kind, or `kRejected` when no state changed.
    */
-  AcceptStatus TryAcceptMiss(Packet *packet,
-                             VictimReservation *reservation = nullptr);
-
-  /** @brief Transfer an entry's victim reservation to the refill path. */
-  VictimReservation TakeVictimReservation(MshrId id);
+  AcceptStatus TryAcceptMiss(Packet *packet);
 
  private:
   void Tick();

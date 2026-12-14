@@ -202,11 +202,10 @@ size_t MaxLivePackets(const Param &p) {
   const size_t atomic_holders = 2;
   // Cache-owned packets.
   const size_t refills = p.mshr_entries;
-  // Write-buffer input queue and entries.
+  // Write-buffer input queue and entries, dirty victims included.
   const size_t write_buffer = queue + p.write_buffer_entries;
-  const size_t victim_buffer = p.victim_buffer_entries;
   return core_queues + memory_responses + mshr_targets + atomic_holders +
-         refills + write_buffer + victim_buffer;
+         refills + write_buffer;
 }
 
 }  // namespace
@@ -227,7 +226,6 @@ Cache::Cache(const sc_module_name &name, const Param &p)
       data_array_(p),
       mshr_file_("mshr_file", p, *this),
       write_buffer_("write_buffer", p, *this),
-      victim_buffer_("victim_buffer", p, *this),
       core_req_queue_("core_req_queue", config_.pipeline_queue_size),
       core_resp_queue_("core_resp_queue", config_.pipeline_queue_size),
       cmd_channel_("cmd_channel", config_.pipeline_queue_size,
@@ -246,10 +244,6 @@ Cache::Cache(const sc_module_name &name, const Param &p)
                                       config_.pipeline_queue_size),
       write_buffer_mem_resp_queue_("write_buffer_mem_resp_queue",
                                    config_.pipeline_queue_size),
-      victim_buffer_mem_req_out_queue_("victim_buffer_mem_req_out_queue",
-                                       config_.pipeline_queue_size),
-      victim_buffer_mem_resp_queue_("victim_buffer_mem_resp_queue",
-                                    config_.pipeline_queue_size),
       bypass_req_queue_("bypass_req_queue", config_.pipeline_queue_size),
       mem_resp_queue_("mem_resp_queue",
                       config_.mshr_entries + config_.pipeline_queue_size) {
@@ -266,6 +260,13 @@ Cache::Cache(const sc_module_name &name, const Param &p)
           "block_size={}",
           this->name(), region.addr, region.size, config_.block_size_bytes);
     }
+  }
+  if (ReservesVictimEntries() && config_.write_buffer_entries < 2) {
+    LV_FATAL(
+        "Cache {}: a write-back cache needs at least two write buffer "
+        "entries, since a dirty-victim reservation never takes the last one: "
+        "write_buffer_entries={}",
+        this->name(), config_.write_buffer_entries);
   }
   if (config_.atomic_linearization &&
       (config_.write_hit_policy != WriteHitPolicy::kWriteBack ||
@@ -284,9 +285,6 @@ Cache::Cache(const sc_module_name &name, const Param &p)
   write_buffer_.write_buffer_in.bind(write_buffer_mem_req_queue_);
   write_buffer_.mem_req_out.bind(write_buffer_mem_req_out_queue_);
   write_buffer_.mem_resp_in.bind(write_buffer_mem_resp_queue_);
-  victim_buffer_.clock.bind(clock);
-  victim_buffer_.mem_req_out.bind(victim_buffer_mem_req_out_queue_);
-  victim_buffer_.mem_resp_in.bind(victim_buffer_mem_resp_queue_);
 
   SC_METHOD(Tick);
   sensitive << clock.pos();
@@ -529,18 +527,7 @@ void Cache::AcceptMemResponse() {
 
   const bool write_buffer_response =
       peek_packet->type == PacketType::kMemWriteReq && peek_trans->is_write();
-  const bool victim_buffer_response =
-      peek_packet->type == PacketType::kVictimWriteReq &&
-      peek_trans->is_write();
-  if (victim_buffer_response) {
-    if (!victim_buffer_mem_resp_queue_.nb_can_put()) {
-      MarkBlockReason("victim_buffer_mem_resp_full", false);
-      LogPacketEvent(cache_log::Category::kMem, "blocked",
-                     "victim_buffer_mem_resp_full",
-                     "victim_buffer_mem_resp_queue", peek_packet);
-      return;
-    }
-  } else if (write_buffer_response) {
+  if (write_buffer_response) {
     if (!write_buffer_mem_resp_queue_.nb_can_put()) {
       MarkBlockReason("write_buffer_mem_resp_full", false);
       LogPacketEvent(cache_log::Category::kMem, "blocked",
@@ -573,26 +560,16 @@ void Cache::AcceptMemResponse() {
   if (packet->type == PacketType::kBypassCoreReq) {
     packet->type = PacketType::kBypassCoreResp;
   } else if (trans->is_write()) {
-    tlm::tlm_fifo<Packet *> *response_queue = nullptr;
-    const char *response_destination = nullptr;
-    if (packet->type == PacketType::kVictimWriteReq) {
-      packet->type = PacketType::kVictimWriteResp;
-      response_queue = &victim_buffer_mem_resp_queue_;
-      response_destination = "victim_buffer_mem_resp_queue";
-    } else {
-      assert(packet->type == PacketType::kMemWriteReq);
-      packet->type = PacketType::kMemWriteResp;
-      response_queue = &write_buffer_mem_resp_queue_;
-      response_destination = "write_buffer_mem_resp_queue";
-      if (packet->write_ack_tag.has_value()) {
-        success = write_ack_port_->nb_put(*packet->write_ack_tag);
-        assert(success);
-      }
+    assert(packet->type == PacketType::kMemWriteReq);
+    packet->type = PacketType::kMemWriteResp;
+    if (packet->write_ack_tag.has_value()) {
+      success = write_ack_port_->nb_put(*packet->write_ack_tag);
+      assert(success);
     }
     LogPacketEvent(cache_log::Category::kMem, "response_route", "accepted",
-                   response_destination, packet);
-    assert(response_queue->nb_can_put());
-    success = response_queue->nb_put(packet);
+                   "write_buffer_mem_resp_queue", packet);
+    assert(write_buffer_mem_resp_queue_.nb_can_put());
+    success = write_buffer_mem_resp_queue_.nb_put(packet);
     assert(success);
     DecrementLineEscapeHazard(packet);
     MarkProgress("mem_write_response_route");
@@ -629,9 +606,13 @@ uint64_t Cache::ToLineAddress(uint64_t address) const {
  * @brief Check whether cache-to-write-buffer input is waiting for an entry.
  *
  * A full write buffer can make read refills impossible to drain when those
- * refills need dirty-victim or write-through traffic to enter the same write
- * buffer. While this pressure exists, avoid sending more MSHR reads ahead of
- * write-buffer memory requests.
+ * refills need write-through traffic to enter the same write buffer. While
+ * this pressure exists, avoid sending more MSHR reads ahead of write-buffer
+ * memory requests.
+ *
+ * Only entries that hold a write count. Reserved entries free only when
+ * their refills reach the data stage, so counting them would hold back the
+ * MSHR reads that free them.
  */
 bool Cache::WriteBufferInputBackpressured() const {
   const size_t write_buffer_occupancy =
@@ -939,8 +920,21 @@ void Cache::AccessTagArrayStage() {
         config_.write_miss_policy == WriteMissPolicy::kWriteNoAllocate &&
         !MshrFile::HasLineEntry(*mshr_probe);
 
+    // A write-allocate miss that overwrites its whole line needs none of the
+    // old data, so it installs the line here instead of fetching it. As with
+    // write-no-allocate, a same-line refill in flight keeps it in the MSHR.
+    const bool fetchless_miss =
+        status == TagArray::AccessStatus::kMiss &&
+        tag_array_packet->is_write() &&
+        config_.write_miss_policy == WriteMissPolicy::kWriteAllocate &&
+        !MshrFile::HasLineEntry(*mshr_probe) &&
+        WritesWholeLine(*tag_array_packet);
+    if (fetchless_miss && !TryInstallFetchlessMiss(tag_array_packet)) {
+      return;
+    }
+
     if (status == TagArray::AccessStatus::kMiss &&
-        !mshr_untracked_write_no_allocate_miss) {
+        !mshr_untracked_write_no_allocate_miss && !fetchless_miss) {
       const MshrFile::AcceptStatus accept_status =
           TryAcceptMiss(tag_array_packet, *mshr_probe);
       if (accept_status == MshrFile::AcceptStatus::kRejected) {
@@ -957,11 +951,11 @@ void Cache::AccessTagArrayStage() {
       return;
     }
 
-    const bool write_through_hit =
-        status == TagArray::AccessStatus::kHit &&
+    const bool write_through_write =
+        (status == TagArray::AccessStatus::kHit || fetchless_miss) &&
         tag_array_packet->is_write() &&
         config_.write_hit_policy == WriteHitPolicy::kWriteThrough;
-    if (mshr_untracked_write_no_allocate_miss || write_through_hit) {
+    if (mshr_untracked_write_no_allocate_miss || write_through_write) {
       IncrementLineEscapeHazard(tag_array_packet);
     }
 
@@ -969,6 +963,9 @@ void Cache::AccessTagArrayStage() {
       stats_.total_hits++;
     } else {
       stats_.total_misses++;
+      if (fetchless_miss) {
+        stats_.fetchless_misses++;
+      }
     }
 
     Packet *dequeued_packet = nullptr;
@@ -1026,30 +1023,92 @@ Packet *Cache::AllocateWriteBufferPacketFrom(const Packet *source_packet) {
 /**
  * @brief Allocate a cache-owned packet for a dirty victim block.
  *
- * @param refill_packet Refill packet that evicted the dirty victim.
- * @return Cache-owned full-line packet ready for the victim buffer.
+ * @param installing_packet Refill or fetchless write miss that evicted the
+ * dirty victim.
+ * @return Cache-owned full-line packet ready for the write buffer.
  */
-Packet *Cache::AllocateVictimPacketFrom(const Packet *refill_packet) {
-  assert(refill_packet != nullptr);
-  assert(refill_packet->type == PacketType::kRefill);
-  assert(refill_packet->is_victim_dirty);
-  assert(refill_packet->victim_address % config_.block_size_bytes == 0);
+Packet *Cache::AllocateVictimPacketFrom(const Packet *installing_packet) {
+  assert(installing_packet != nullptr);
+  assert(installing_packet->is_victim_dirty);
+  assert(installing_packet->victim_address % config_.block_size_bytes == 0);
 
   Packet *victim_packet = AllocatePacketWithOwnedPayload();
   assert(victim_packet != nullptr);
-  victim_packet->is_atomic = refill_packet->is_atomic;
-  SetTraceParent(victim_packet, refill_packet);
+  victim_packet->is_atomic = installing_packet->is_atomic;
+  SetTraceParent(victim_packet, installing_packet);
   victim_packet->GetCacheOwnedPayload()->InitLineWrite(
-      refill_packet->victim_address, config_.block_size_bytes);
-  victim_packet->type = PacketType::kVictimWriteReq;
+      installing_packet->victim_address, config_.block_size_bytes);
+  victim_packet->type = PacketType::kMemWriteReq;
   return victim_packet;
+}
+
+/**
+ * @brief Check whether this cache reserves write-buffer entries for victims.
+ *
+ * Only a write-back cache has dirty lines to evict. There every refill holds
+ * one reservation from its miss admission until the data stage.
+ */
+bool Cache::ReservesVictimEntries() const {
+  return config_.write_hit_policy == WriteHitPolicy::kWriteBack;
+}
+
+/** @brief Check whether a write overwrites every byte of its cache line. */
+bool Cache::WritesWholeLine(const Packet &packet) const {
+  const tlm::tlm_generic_payload *gp = packet.GetTlmGp();
+  return gp->get_address() % config_.block_size_bytes == 0 &&
+         gp->get_data_length() == config_.block_size_bytes &&
+         EnablesEveryByte(*gp);
+}
+
+/**
+ * @brief Install the line of a whole-line write miss without reading it.
+ *
+ * The tag stage chooses the way, reserves a write-buffer entry when that way
+ * holds a dirty line, and only then installs the line, so a stall leaves no
+ * state behind. The installed line does not wait for replays because no MSHR
+ * entry tracks it, and a write-back cache marks it dirty as for a write hit.
+ *
+ * @param packet Core write miss that covers its whole line.
+ * @return true when the line was installed; false when the tag stage stalls.
+ */
+bool Cache::TryInstallFetchlessMiss(Packet *packet) {
+  const std::optional<TagArray::InstallWay> way =
+      tag_array_.SelectInstallWay(packet->GetAddress());
+  if (!way) {
+    MarkBlockReason("no_victim", false);
+    LogPacketEvent(cache_log::Category::kArb, "blocked", "no_victim",
+                   "fetchless_miss", packet);
+    return false;
+  }
+  if (way->is_victim_dirty) {
+    assert(ReservesVictimEntries());
+    if (!write_buffer_.TryReserve()) {
+      MarkBlockReason("victim_reservation_full", false);
+      LogPacketEvent(cache_log::Category::kArb, "blocked",
+                     "victim_reservation_full", "write_buffer", packet);
+      return false;
+    }
+  }
+
+  tag_array_.Install(
+      packet, *way, /*await_replay=*/false,
+      /*dirty=*/config_.write_hit_policy == WriteHitPolicy::kWriteBack);
+  if (way->has_victim) {
+    stats_.total_evictions++;
+  }
+  if (way->is_victim_dirty) {
+    IncrementLineEscapeHazardForLine(ToLineAddress(way->victim_address));
+  }
+  return true;
 }
 
 /**
  * @brief Admit a cacheable miss with dirty-victim escape capacity.
  *
- * Secondary misses reuse the primary entry's reservation. Primary misses must
- * reserve a VictimBuffer slot before MSHR state or a memory request is created.
+ * Secondary misses share the primary miss's refill. In a write-back cache, a
+ * primary miss must reserve a write-buffer entry for the refill's possible
+ * dirty victim before MSHR state or a memory request is created, so the refill
+ * never waits for write-buffer space in the data stage.
  *
  * @param packet Core request that missed in the tag array.
  * @param probe MSHR probe of `packet` from the same tag-stage attempt.
@@ -1073,17 +1132,17 @@ MshrFile::AcceptStatus Cache::TryAcceptMiss(Packet *packet,
                    "mshr_file_mem_req_queue", packet);
     return MshrFile::AcceptStatus::kRejected;
   }
-  std::optional<VictimReservation> reservation = victim_buffer_.TryReserve();
-  if (!reservation.has_value()) {
-    MarkBlockReason("victim_reservation_full", false);
-    LogPacketEvent(cache_log::Category::kMshr, "blocked",
-                   "victim_reservation_full", "victim_buffer", packet);
-    return MshrFile::AcceptStatus::kRejected;
+  if (ReservesVictimEntries()) {
+    if (!write_buffer_.TryReserve()) {
+      MarkBlockReason("victim_reservation_full", false);
+      LogPacketEvent(cache_log::Category::kMshr, "blocked",
+                     "victim_reservation_full", "write_buffer", packet);
+      return MshrFile::AcceptStatus::kRejected;
+    }
+    LogPacketEvent(cache_log::Category::kMshr, "victim_reserve", "accepted",
+                   "write_buffer", packet);
   }
-  LogPacketEvent(cache_log::Category::kMshr, "victim_reserve", "accepted",
-                 "victim_buffer", packet);
-  const MshrFile::AcceptStatus status =
-      mshr_file_.TryAcceptMiss(packet, &*reservation);
+  const MshrFile::AcceptStatus status = mshr_file_.TryAcceptMiss(packet);
   assert(status == MshrFile::AcceptStatus::kAcceptedPrimary);
   return status;
 }
@@ -1209,7 +1268,7 @@ void Cache::LatchLinearizedAtomic(Packet *packet) {
   assert(packet->type == PacketType::kCoreReq ||
          packet->type == PacketType::kReplay);
   assert(packet->is_atomic);
-  assert(packet->is_hit);
+  assert(packet->location.has_value());
   assert(!atomic_write_latch_.IsBusy());
 
   // Nothing below can stall, so take the packet before changing its payload.
@@ -1272,7 +1331,7 @@ bool Cache::TryWriteBackLinearizedAtomic() {
 }
 
 /**
- * @brief Handle a tag-array miss packet in the data-array stage.
+ * @brief Handle a packet without a cache location in the data-array stage.
  *
  * @param packet Miss packet currently at the tag-array response queue head.
  * @return true when the packet advanced to its next queue; false when the data
@@ -1280,7 +1339,7 @@ bool Cache::TryWriteBackLinearizedAtomic() {
  */
 bool Cache::TryProcessDataArrayMiss(Packet *packet) {
   assert(packet != nullptr);
-  assert(!packet->is_hit);
+  assert(!packet->location.has_value());
 
   bool success = false;
 
@@ -1328,15 +1387,16 @@ bool Cache::TryProcessDataArrayMiss(Packet *packet) {
 }
 
 /**
- * @brief Handle a tag-array hit packet in the data-array stage.
+ * @brief Handle a packet with a cache location in the data-array stage.
  *
- * @param packet Hit packet currently at the tag-array response queue head.
+ * @param packet Hit or refill packet currently at the tag-array response queue
+ * head.
  * @return true when the packet was consumed or advanced; false when the data
  * stage must stall.
  */
 bool Cache::TryProcessDataArrayHit(Packet *packet) {
   assert(packet != nullptr);
-  assert(packet->is_hit);
+  assert(packet->location.has_value());
 
   bool success = false;
   const bool is_refill_packet = packet->type == PacketType::kRefill;
@@ -1353,9 +1413,15 @@ bool Cache::TryProcessDataArrayHit(Packet *packet) {
       packet->is_write() &&
       config_.write_hit_policy == WriteHitPolicy::kWriteThrough;
 
-  // Dirty-victim writeback is generated only by refill packets.
-  const bool need_victim_packet =
-      is_refill_packet && packet->is_write() && packet->is_victim_dirty;
+  // A packet that installed its line over a dirty one writes the victim back:
+  // a refill, or a fetchless write miss.
+  const bool need_victim_packet = packet->is_write() && packet->is_victim_dirty;
+  // A write-back refill holds a reservation from its miss admission. A
+  // fetchless write miss knew its victim in the tag stage and holds one only
+  // for a dirty victim.
+  const bool holds_victim_reservation =
+      is_refill_packet ? ReservesVictimEntries() : packet->is_victim_dirty;
+  assert(!need_victim_packet || holds_victim_reservation);
 
   if (is_refill_packet && !mshr_file_refill_notify_queue_.nb_can_put()) {
     MarkBlockReason("refill_notify_full", false);
@@ -1400,14 +1466,14 @@ bool Cache::TryProcessDataArrayHit(Packet *packet) {
     if (need_victim_packet) {
       DecrementLineEscapeHazardForLine(ToLineAddress(packet->victim_address));
     }
+    if (holds_victim_reservation) {
+      write_buffer_.CancelReservation();
+      LogPacketEvent(cache_log::Category::kMshr, "victim_cancel",
+                     "data_array_error", "write_buffer", packet);
+    }
 
     if (is_refill_packet) {
       assert(packet->mshr_id.has_value());
-      VictimReservation reservation =
-          mshr_file_.TakeVictimReservation(*packet->mshr_id);
-      victim_buffer_.Cancel(std::move(reservation));
-      LogPacketEvent(cache_log::Category::kMshr, "victim_cancel",
-                     "refill_error", "victim_buffer", packet);
       success = mshr_file_refill_notify_queue_.nb_put(
           {packet->GetAddress(), packet->unique_id, *packet->mshr_id});
       assert(success);
@@ -1435,25 +1501,21 @@ bool Cache::TryProcessDataArrayHit(Packet *packet) {
     assert(success);
   }
 
+  // Data installation has resolved the worst case reserved before it.
   if (need_victim_packet) {
     assert(victim_packet != nullptr);
     assert(victim_buffer.address == packet->victim_address);
+    write_buffer_.CommitReservation(victim_packet);
+    LogPacketEvent(cache_log::Category::kMem, "victim_commit", "dirty_install",
+                   "write_buffer", victim_packet);
+  } else if (holds_victim_reservation) {
+    write_buffer_.CancelReservation();
+    LogPacketEvent(cache_log::Category::kMshr, "victim_cancel", "clean_install",
+                   "write_buffer", packet);
   }
 
   if (is_refill_packet) {
     assert(packet->mshr_id.has_value());
-    // Data installation has resolved the worst case reserved at miss admit.
-    VictimReservation reservation =
-        mshr_file_.TakeVictimReservation(*packet->mshr_id);
-    if (need_victim_packet) {
-      victim_buffer_.Commit(std::move(reservation), victim_packet);
-      LogPacketEvent(cache_log::Category::kMem, "victim_commit", "dirty_refill",
-                     "victim_buffer", victim_packet);
-    } else {
-      victim_buffer_.Cancel(std::move(reservation));
-      LogPacketEvent(cache_log::Category::kMshr, "victim_cancel",
-                     "clean_refill", "victim_buffer", packet);
-    }
     success = mshr_file_refill_notify_queue_.nb_put(
         {packet->GetAddress(), packet->unique_id, *packet->mshr_id});
     assert(success);
@@ -1523,7 +1585,9 @@ void Cache::AccessDataArrayStage() {
     return;
   }
 
-  if (!packet->is_hit) {
+  // Without a cache location the packet leaves without touching the data
+  // array.
+  if (!packet->location.has_value()) {
     (void)TryProcessDataArrayMiss(packet);
     return;
   }
@@ -1582,7 +1646,6 @@ void Cache::SendMemRequest() {
   if (source_.req_port->num_free() <= 0) {
     if (bypass_req_queue_.nb_can_get() ||
         mshr_file_mem_req_queue_.nb_can_get() ||
-        victim_buffer_mem_req_out_queue_.nb_can_get() ||
         write_buffer_mem_req_out_queue_.nb_can_get()) {
       MarkBlockReason("memory_req_full", true);
     }
@@ -1611,12 +1674,6 @@ void Cache::SendMemRequest() {
     success = bypass_req_queue_.nb_get(packet);
     assert(success);
     request_source = "bypass";
-  }
-
-  if (packet == nullptr && victim_buffer_mem_req_out_queue_.nb_can_get()) {
-    success = victim_buffer_mem_req_out_queue_.nb_get(packet);
-    assert(success);
-    request_source = "victim_buffer";
   }
 
   if (packet == nullptr && ShouldPrioritizeWriteBufferMemRequest()) {
@@ -1658,7 +1715,6 @@ void Cache::SendMemRequest() {
   // Convert the cache packet to tlm payload and send out through source port
   assert(packet->type == PacketType::kBypassCoreReq ||
          packet->type == PacketType::kMshrReadReq ||
-         packet->type == PacketType::kVictimWriteReq ||
          packet->type == PacketType::kMemWriteReq);
   tlm::tlm_generic_payload *trans = packet->GetTlmGp();
   if (packet->type == PacketType::kMshrReadReq ||

@@ -38,7 +38,6 @@ MshrCore::MshrEntry::MshrEntry(size_t index, size_t max_sub_entries)
 }
 
 void MshrCore::MshrEntry::Reset() {
-  assert(!victim_reservation.has_value());
   state = State::kInvalid;
   line_address = 0;
   sub_entries.clear();
@@ -98,17 +97,15 @@ MshrCore::ProbeResult MshrCore::ProbeMiss(const Packet &packet) {
   }
 }
 
-MshrCore::PrimaryMissAllocation MshrCore::AllocatePrimaryMiss(
-    MshrEntry *entry, Packet *packet, VictimReservation reservation) {
+MshrCore::PrimaryMissAllocation MshrCore::AllocatePrimaryMiss(MshrEntry *entry,
+                                                              Packet *packet) {
   assert(entry != nullptr);
   assert(entry->state == MshrEntry::State::kInvalid);
-  assert(!entry->victim_reservation.has_value());
 
   ++entry->generation;
   entry->state = MshrEntry::State::kPendingRefill;
   entry->line_address = ToLineAddress(packet->GetAddress());
   entry->sub_entries.push_back(packet);
-  entry->victim_reservation.emplace(std::move(reservation));
 
   return {entry->line_address * config_.block_size_bytes,
           MshrId{entry->index, entry->generation}};
@@ -127,19 +124,9 @@ void MshrCore::NotifyRefill(MshrId id) {
   MshrEntry *entry = &LookupMshrEntry(id);
   assert(entry->state == MshrEntry::State::kPendingRefill);
   assert(!entry->sub_entries.empty());
-  assert(!entry->victim_reservation.has_value());
 
   entry->state = MshrEntry::State::kReadyToReplay;
   ready_to_replay_.push_back(id.index);
-}
-
-VictimReservation MshrCore::TakeVictimReservation(MshrId id) {
-  MshrEntry &entry = LookupMshrEntry(id);
-  assert(entry.state == MshrEntry::State::kPendingRefill);
-  assert(entry.victim_reservation.has_value());
-  VictimReservation reservation = std::move(*entry.victim_reservation);
-  entry.victim_reservation.reset();
-  return reservation;
 }
 
 bool MshrCore::HasReplayPacket() const {
@@ -372,8 +359,7 @@ MshrFile::ProbeStatus MshrFile::ProbeMiss(const Packet &packet) {
   return core_.ProbeMiss(packet).status;
 }
 
-MshrFile::AcceptStatus MshrFile::TryAcceptMiss(Packet *packet,
-                                               VictimReservation *reservation) {
+MshrFile::AcceptStatus MshrFile::TryAcceptMiss(Packet *packet) {
   assert(packet != nullptr);
   assert(packet->type == PacketType::kCoreReq);
 
@@ -381,9 +367,6 @@ MshrFile::AcceptStatus MshrFile::TryAcceptMiss(Packet *packet,
 
   switch (probe_result.status) {
     case MshrCore::ProbeResult::Status::kAcceptablePrimaryMiss: {
-      if (reservation == nullptr) {
-        return AcceptStatus::kRejected;
-      }
       if (!mshr_mem_req->nb_can_put()) {
         SIMTIX_CACHE_LOG_DEBUG(
             name(), cache_log::Category::kMshr,
@@ -400,8 +383,7 @@ MshrFile::AcceptStatus MshrFile::TryAcceptMiss(Packet *packet,
         return AcceptStatus::kRejected;
       }
 
-      auto allocation = core_.AllocatePrimaryMiss(probe_result.entry, packet,
-                                                  std::move(*reservation));
+      auto allocation = core_.AllocatePrimaryMiss(probe_result.entry, packet);
       Packet *mem_req_packet = AllocateMshrReadReqPacket(
           packet, allocation.read_address, allocation.mshr_id);
 
@@ -423,7 +405,6 @@ MshrFile::AcceptStatus MshrFile::TryAcceptMiss(Packet *packet,
       return AcceptStatus::kAcceptedPrimary;
     }
     case MshrCore::ProbeResult::Status::kAcceptableSecondaryMiss: {
-      assert(reservation == nullptr);
       core_.AddSecondaryMiss(probe_result.entry, packet);
       SIMTIX_CACHE_LOG_DEBUG(
           name(), cache_log::Category::kMshr,
@@ -472,10 +453,6 @@ void MshrFile::ProcessRefillNotify() {
       notify.address, notify.address / config_.block_size_bytes,
       notify.trace_id, core_.ReadyReplayEntryCount(),
       core_.ActiveReplayPacketCount());
-}
-
-VictimReservation MshrFile::TakeVictimReservation(MshrId id) {
-  return core_.TakeVictimReservation(id);
 }
 
 void MshrFile::ProcessReplay() {

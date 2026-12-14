@@ -179,7 +179,7 @@ TagArray::AccessStatus TagArray::Probe(Packet *packet) {
     // Miss
     assert(packet->type != PacketType::kReplay &&
            "Replay packets should always hit");
-    packet->is_hit = false;
+    packet->location.reset();
     return AccessStatus::kMiss;
   }
 
@@ -210,9 +210,7 @@ TagArray::AccessStatus TagArray::Probe(Packet *packet) {
   tag_entry->dirty |= (packet->is_write() || packet->is_atomic) &&
                       config_.write_hit_policy == WriteHitPolicy::kWriteBack;
 
-  // Pass the hit information to the packet's meta info
-  packet->is_hit = true;
-  packet->location = {.set = ToSetIndex(address), .way = way};
+  packet->location = Location{.set = ToSetIndex(address), .way = way};
   return AccessStatus::kHit;
 }
 
@@ -222,42 +220,54 @@ TagArray::AccessStatus TagArray::Probe(Packet *packet) {
  * @param packet Refill packet whose address identifies the line to install.
  */
 TagArray::AccessStatus TagArray::Refill(Packet *packet) {
-  const uint64_t address = packet->GetAddress();
+  const std::optional<InstallWay> way = SelectInstallWay(packet->GetAddress());
+  if (!way) {
+    packet->location.reset();
+    return AccessStatus::kNoVictim;
+  }
+  // A refilled line is clean and waits for its MSHR entry's replays.
+  Install(packet, *way, /*await_replay=*/true, /*dirty=*/false);
+  return AccessStatus::kHit;
+}
+
+std::optional<TagArray::InstallWay> TagArray::SelectInstallWay(
+    uint64_t address) {
   const size_t set = ToSetIndex(address);
   TagEntry *set_entries = GetSet(address);
-  assert(!FindTagEntry(address) && "Refill packet should not hit in the cache");
+  assert(!FindTagEntry(address) && "an installed line must be missing");
 
-  auto invalid_entry = FindInvalidEntry(set_entries);
-  if (invalid_entry) {
-    // Has invalid entry, set packet meta info and fill the entry
-    auto [way, tag_entry] = invalid_entry.value();
-
-    packet->location = {.set = set, .way = way};
-    packet->is_hit = true;
-    packet->has_victim = false;
-    packet->is_victim_dirty = false;
-    packet->victim_address = 0;
-    FillTagEntry(tag_entry, address);
-    return AccessStatus::kHit;
+  if (auto invalid_entry = FindInvalidEntry(set_entries)) {
+    return InstallWay{.location = {.set = set, .way = invalid_entry->way}};
   }
 
   // No invalid entry, need to select a victim to evict
-
   auto victim = SelectVictim(set_entries);
   if (!victim) {
-    packet->is_hit = false;
-    return AccessStatus::kNoVictim;
+    return std::nullopt;
   }
+  return InstallWay{
+      .location = {.set = set, .way = victim->way},
+      .has_victim = true,
+      .is_victim_dirty = victim->entry->dirty,
+      .victim_address = victim->entry->tag * config_.block_size_bytes,
+  };
+}
 
-  auto [way, tag_entry] = victim.value();
+void TagArray::Install(Packet *packet, const InstallWay &way, bool await_replay,
+                       bool dirty) {
+  const uint64_t address = packet->GetAddress();
+  assert(!FindTagEntry(address) && "an installed line must be missing");
+  assert(way.location.set == ToSetIndex(address));
+  assert(way.location.way < config_.ways);
+  TagEntry *tag_entry = GetSet(address) + way.location.way;
+  assert(way.has_victim == tag_entry->valid);
+  assert(!tag_entry->valid || tag_entry->CanBeEvicted());
 
-  packet->location = {.set = set, .way = way};
-  packet->is_hit = true;
-  packet->has_victim = true;
-  packet->is_victim_dirty = tag_entry->dirty;
-  packet->victim_address = tag_entry->tag * config_.block_size_bytes;
-  FillTagEntry(tag_entry, address);
-  return AccessStatus::kHit;
+  packet->location = way.location;
+  packet->has_victim = way.has_victim;
+  packet->is_victim_dirty = way.is_victim_dirty;
+  packet->victim_address = way.victim_address;
+  FillTagEntry(tag_entry, address, await_replay, dirty);
 }
 
 /**
@@ -353,12 +363,17 @@ std::optional<TagArray::TagLookupResult> TagArray::SelectVictim(TagEntry *set) {
  *
  * @param tag_entry Entry to update.
  * @param address Byte address in the line being installed.
+ * @param await_replay Whether the line waits for its MSHR entry's replays.
+ * @param dirty Whether the installed line starts dirty.
  */
-void TagArray::FillTagEntry(TagEntry *tag_entry, uint64_t address) {
+void TagArray::FillTagEntry(TagEntry *tag_entry, uint64_t address,
+                            bool await_replay, bool dirty) {
   tag_entry->valid = true;
-  tag_entry->dirty = false;  // newly filled line is clean
-  tag_entry->pending_replay = true;
-  ++pending_replay_lines_;
+  tag_entry->dirty = dirty;
+  tag_entry->pending_replay = await_replay;
+  if (await_replay) {
+    ++pending_replay_lines_;
+  }
   tag_entry->tag = ToLineAddress(address);
   tag_entry->UpdateTimestamp();
 }

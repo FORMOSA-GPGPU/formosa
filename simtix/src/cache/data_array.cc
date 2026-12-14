@@ -8,6 +8,7 @@
 
 #include <cassert>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -74,27 +75,48 @@ bool ValidateLocation(const char *operation, Location location, size_t num_sets,
 }
 
 /**
- * @brief Validate dirty-victim refill requirements.
+ * @brief Validate that the tag stage assigned a packet an existing block.
+ *
+ * @param operation Name of the attempted operation.
+ * @param location Cache set/way assigned by the tag array, if any.
+ * @param num_sets Number of sets in the data array.
+ * @param ways Number of ways per set.
+ * @return true when `location` is set and in range, false after reporting an
+ * error.
+ */
+bool ValidateLocation(const char *operation,
+                      const std::optional<Location> &location, size_t num_sets,
+                      size_t ways, tlm::tlm_generic_payload *gp = nullptr) {
+  if (!location.has_value()) {
+    return ReportInvalidAccess(operation, "packet has no cache location", gp);
+  }
+  return ValidateLocation(operation, *location, num_sets, ways, gp);
+}
+
+/**
+ * @brief Validate that a packet displacing a dirty line overwrites all of it.
  *
  * @param operation Name of the attempted operation.
  * @param packet Packet being processed.
  * @param block_offset Byte offset inside the selected block.
  * @param data_length Payload data length in bytes.
  * @param block_size Cache block size in bytes.
- * @return true when the dirty-victim refill is valid, false after reporting an
- * error otherwise.
+ * @return true when the packet writes the whole block, false after reporting
+ * an error otherwise.
  */
-bool ValidateDirtyVictimRefill(const char *operation, const Packet *packet,
-                               size_t block_offset, size_t data_length,
-                               size_t block_size) {
+bool ValidateDirtyVictimInstall(const char *operation, const Packet *packet,
+                                size_t block_offset, size_t data_length,
+                                size_t block_size) {
   assert(packet != nullptr);
 
-  const bool valid_refill = packet->type == PacketType::kRefill &&
-                            data_length == block_size && block_offset == 0;
-  if (!valid_refill) {
+  tlm::tlm_generic_payload *gp = packet->GetTlmGp();
+  const bool whole_block =
+      data_length == block_size && block_offset == 0 && EnablesEveryByte(*gp);
+  if (!whole_block) {
     return ReportInvalidAccess(
-        operation, "dirty victim refill must be a block-aligned whole block",
-        packet->GetTlmGp());
+        operation,
+        "a packet displacing a dirty victim must write a whole aligned block",
+        gp);
   }
 
   return true;
@@ -159,8 +181,8 @@ DataArray::ProcessResult DataArray::Process(Packet *packet,
   assert(packet->type == PacketType::kCoreReq ||
          packet->type == PacketType::kRefill ||
          packet->type == PacketType::kReplay);
-  // Data array should only be accessed on cache hit
-  assert(packet->is_hit);
+  // The data array is accessed only at a way the tag stage assigned.
+  assert(packet->location.has_value());
 
   if (packet->is_write()) {
     // Write hit
@@ -173,7 +195,7 @@ DataArray::ProcessResult DataArray::Process(Packet *packet,
 
 bool DataArray::ReadBytes(Packet *packet, uint8_t *dst, size_t size) {
   assert(packet != nullptr);
-  assert(packet->is_hit);
+  assert(packet->location.has_value());
 
   const size_t block_offset =
       packet->GetTlmGp()->get_address() % config_.block_size_bytes;
@@ -192,14 +214,14 @@ bool DataArray::ReadBytes(Packet *packet, uint8_t *dst, size_t size) {
     return false;
   }
 
-  uint8_t *block_data = GetBlockData(packet->location) + block_offset;
+  uint8_t *block_data = GetBlockData(*packet->location) + block_offset;
   std::memcpy(dst, block_data, size);
   return true;
 }
 
 bool DataArray::WriteBytes(Packet *packet, const uint8_t *src, size_t size) {
   assert(packet != nullptr);
-  assert(packet->is_hit);
+  assert(packet->location.has_value());
 
   const size_t block_offset =
       packet->GetTlmGp()->get_address() % config_.block_size_bytes;
@@ -218,7 +240,7 @@ bool DataArray::WriteBytes(Packet *packet, const uint8_t *src, size_t size) {
     return false;
   }
 
-  uint8_t *block_data = GetBlockData(packet->location) + block_offset;
+  uint8_t *block_data = GetBlockData(*packet->location) + block_offset;
   std::memcpy(block_data, src, size);
   return true;
 }
@@ -259,14 +281,14 @@ DataArray::ProcessResult DataArray::Write(Packet *packet,
     return {.ok = false, .victim_generated = false};
   }
 
-  uint8_t *block_data = GetBlockData(packet->location) + block_offset;
+  uint8_t *block_data = GetBlockData(*packet->location) + block_offset;
 
   // Data Array is simulated as a 1RW SRAM with read-before-write behavior
   // If the packet is a write with victim dirty, we need to read the old data
   // out first, then write the new data in
   if (packet->is_victim_dirty) {
-    if (!ValidateDirtyVictimRefill("Write", packet, block_offset,
-                                   gp_data_length, config_.block_size_bytes)) {
+    if (!ValidateDirtyVictimInstall("Write", packet, block_offset,
+                                    gp_data_length, config_.block_size_bytes)) {
       return {.ok = false, .victim_generated = false};
     }
 
@@ -298,7 +320,7 @@ bool DataArray::Read(Packet *packet) {
     return false;
   }
 
-  uint8_t *block_data = GetBlockData(packet->location) + block_offset;
+  uint8_t *block_data = GetBlockData(*packet->location) + block_offset;
 
   Load(block_data, gp);
   return true;

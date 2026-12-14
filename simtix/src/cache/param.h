@@ -44,11 +44,10 @@ struct Param {
   size_t mshr_entries = 4;
   size_t mshr_subentries = 2;
 
-  // Write Buffer config
+  // Write Buffer config. A write-back cache also reserves one entry per
+  // outstanding primary miss for its possible dirty victim, never the last
+  // entry, so it needs at least two.
   size_t write_buffer_entries = 4;
-
-  // Dirty-victim buffer config
-  size_t victim_buffer_entries = 4;
 
   // Pipeline config
   size_t pipeline_queue_size = 2;
@@ -130,9 +129,10 @@ struct Param {
                     }),
       LV_FIELD(mshr_entries, "Number of MSHR entries"),
       LV_FIELD(mshr_subentries, "Number of sub-entries per MSHR entry"),
-      LV_FIELD(write_buffer_entries, "Number of write buffer inflight entries"),
-      LV_FIELD(victim_buffer_entries,
-               "Number of reserved or active dirty-victim entries"),
+      LV_FIELD(write_buffer_entries,
+               "Number of write buffer entries; a write-back cache also "
+               "reserves one per outstanding primary miss for its dirty "
+               "victim, never the last"),
       LV_FIELD(pipeline_queue_size, "Size of all the pipeline queue"),
       LV_FIELD(
           non_cacheable_regions,

@@ -30,6 +30,21 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
         dirty_victim_bench_("dirty_victim_bench",
                             MakeParam(WriteMissPolicy::kWriteAllocate,
                                       WriteHitPolicy::kWriteBack, 1, 2, 1, 4)),
+        fetchless_wb_bench_("fetchless_wb_bench",
+                            MakeParam(WriteMissPolicy::kWriteAllocate,
+                                      WriteHitPolicy::kWriteBack, 1, 2, 1, 4)),
+        fetchless_wt_bench_(
+            "fetchless_wt_bench",
+            MakeParam(WriteMissPolicy::kWriteAllocate,
+                      WriteHitPolicy::kWriteThrough, 1, 2, 1, 4)),
+        partial_line_write_bench_(
+            "partial_line_write_bench",
+            MakeParam(WriteMissPolicy::kWriteAllocate,
+                      WriteHitPolicy::kWriteBack, 1, 2, 1, 4)),
+        pending_refill_write_bench_(
+            "pending_refill_write_bench",
+            MakeParam(WriteMissPolicy::kWriteAllocate,
+                      WriteHitPolicy::kWriteBack, 1, 2, 2, 4)),
         non_cacheable_bench_("non_cacheable_bench", MakeNonCacheableParam()),
         core_bypass_bench_("core_bypass_bench",
                            [] {
@@ -62,6 +77,10 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
     write_no_allocate_bench_.clock_.write(false);
     write_through_bench_.clock_.write(false);
     dirty_victim_bench_.clock_.write(false);
+    fetchless_wb_bench_.clock_.write(false);
+    fetchless_wt_bench_.clock_.write(false);
+    partial_line_write_bench_.clock_.write(false);
+    pending_refill_write_bench_.clock_.write(false);
     non_cacheable_bench_.clock_.write(false);
     core_bypass_bench_.clock_.write(false);
     boundary_bench_.clock_.write(false);
@@ -93,6 +112,18 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
     });
     RunBench("dirty_victim_bench", [this] {
       TestWriteBackDirtyVictimWriteback();
+    });
+    RunBench("fetchless_wb_bench", [this] {
+      TestWholeLineWriteMissSkipsRefillRead();
+    });
+    RunBench("fetchless_wt_bench", [this] {
+      TestWholeLineWriteThroughMissSkipsRefillRead();
+    });
+    RunBench("partial_line_write_bench", [this] {
+      TestPartialLineWriteMissReadsLine();
+    });
+    RunBench("pending_refill_write_bench", [this] {
+      TestWholeLineWriteMissMergesIntoPendingRefill();
     });
     RunBench("non_cacheable_bench", [this] {
       TestNonCacheableBypassPriority();
@@ -505,6 +536,171 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
            "memory response reports the replayed write ack once");
   }
 
+  void TestWholeLineWriteMissSkipsRefillRead() {
+    CacheBench &bench = fetchless_wb_bench_;
+    CacheModuleTester view(bench.cache_);
+    const auto first_block = Sequence(16, 0x30);
+    const auto second_block = Sequence(16, 0x50);
+
+    auto *first = bench.core_.SendWrite(0x00, first_block);
+    Expect(bench.WaitForCoreResponses(1, 32),
+           "whole-line write miss responds to the core");
+    Expect(bench.core_.HasResponse(first),
+           "whole-line write miss response is observed");
+    for (size_t i = 0; i < 4; ++i) {
+      bench.AdvanceCycle();
+    }
+    Expect(bench.memory_.request_count() == 0,
+           "whole-line write miss reads nothing from memory");
+    auto line = view.CachedLine(0x00);
+    Expect(line.has_value(), "whole-line write miss installs its line");
+    if (line.has_value()) {
+      Expect(line->data == first_block,
+             "installed line holds the written data");
+      Expect(line->tag.dirty, "write-back cache installs the line dirty");
+    }
+    auto stats = view.Statistics();
+    Expect(stats.total_misses == 1 && stats.fetchless_misses == 1 &&
+               stats.primary_misses == 0,
+           "whole-line write miss counts as a fetchless miss");
+
+    auto *read = bench.core_.SendRead(0x04, 4);
+    Expect(bench.WaitForCoreResponses(2, 32),
+           "read of the installed line responds");
+    Expect(PayloadData(read) == Slice(first_block, 4, 4),
+           "read hits the written data");
+
+    // One way per set: the second write evicts the dirty first line.
+    auto *second = bench.core_.SendWrite(0x40, second_block);
+    Expect(bench.WaitForCoreResponses(3, 32),
+           "same-set whole-line write miss responds to the core");
+    Expect(bench.core_.HasResponse(second),
+           "same-set whole-line write miss response is observed");
+    Expect(bench.WaitForMemoryRequests(1, 32),
+           "dirty victim writeback reaches memory");
+    ExpectWriteRequest(bench, 0, 0x00, first_block,
+                       "dirty victim writeback carries the evicted line",
+                       AllEnabledMask(first_block.size()));
+    for (size_t i = 0; i < 4; ++i) {
+      bench.AdvanceCycle();
+    }
+    Expect(bench.memory_.request_count() == 1,
+           "evicting whole-line write miss reads nothing from memory");
+    Expect(!view.CachedLine(0x00).has_value(),
+           "evicted line is no longer installed");
+    line = view.CachedLine(0x40);
+    Expect(line.has_value() && line->data == second_block && line->tag.dirty,
+           "second whole-line write installs its dirty line");
+    stats = view.Statistics();
+    Expect(stats.fetchless_misses == 2 && stats.total_evictions == 1,
+           "second whole-line write miss evicts one line");
+
+    bench.memory_.RespondAt(0);
+    for (size_t i = 0; i < 4; ++i) {
+      bench.AdvanceCycle();
+    }
+    Expect(view.WriteBufferState().pending_entries == 0 &&
+               view.WriteBufferState().inflight_entries == 0,
+           "dirty victim write leaves the write buffer after its response");
+  }
+
+  void TestWholeLineWriteThroughMissSkipsRefillRead() {
+    CacheBench &bench = fetchless_wt_bench_;
+    CacheModuleTester view(bench.cache_);
+    const auto block = Sequence(16, 0xC0);
+
+    auto *write = bench.core_.SendWrite(0x00, block);
+    Expect(bench.WaitForMemoryRequests(1, 32),
+           "write-through whole-line miss writes to memory");
+    ExpectWriteRequest(bench, 0, 0x00, block,
+                       "write-through write carries the whole line",
+                       AllEnabledMask(block.size()));
+    Expect(bench.WaitForCoreResponses(1, 32),
+           "write-through whole-line miss responds to the core");
+    Expect(bench.core_.HasResponse(write),
+           "write-through whole-line miss response is observed");
+    for (size_t i = 0; i < 4; ++i) {
+      bench.AdvanceCycle();
+    }
+    Expect(bench.memory_.request_count() == 1,
+           "write-through whole-line miss reads nothing from memory");
+    auto line = view.CachedLine(0x00);
+    Expect(line.has_value() && line->data == block && !line->tag.dirty,
+           "write-through whole-line miss installs a clean line");
+
+    bench.memory_.RespondAt(0);
+    for (size_t i = 0; i < 4; ++i) {
+      bench.AdvanceCycle();
+    }
+    auto *read = bench.core_.SendRead(0x08, 4);
+    Expect(bench.WaitForCoreResponses(2, 32),
+           "read after the write-through response responds");
+    Expect(PayloadData(read) == Slice(block, 8, 4),
+           "read hits the written line");
+    Expect(view.Statistics().fetchless_misses == 1,
+           "write-through whole-line miss counts as a fetchless miss");
+  }
+
+  void TestPartialLineWriteMissReadsLine() {
+    CacheBench &bench = partial_line_write_bench_;
+    CacheModuleTester view(bench.cache_);
+    const auto memory_block = Sequence(16, 0x70);
+    const auto data = Sequence(16, 0x90);
+    auto byte_enable = AllEnabledMask(data.size());
+    byte_enable[5] = TLM_BYTE_DISABLED;
+    auto expected = data;
+    expected[5] = memory_block[5];
+
+    auto *write = bench.core_.SendWriteWithByteEnable(0x00, data, byte_enable);
+    Expect(bench.WaitForMemoryRequests(1, 32),
+           "line-long write with a disabled byte reads its line");
+    ExpectReadRequest(bench, 0, 0x00, 16,
+                      "line-long write with a disabled byte fetches the block");
+    bench.memory_.RespondAt(0, memory_block);
+    Expect(bench.WaitForCoreResponses(1, 32),
+           "line-long write with a disabled byte responds after refill");
+    Expect(bench.core_.HasResponse(write),
+           "line-long write with a disabled byte response is observed");
+    auto line = view.CachedLine(0x00);
+    Expect(line.has_value() && line->data == expected,
+           "the disabled byte keeps the fetched data");
+    const auto stats = view.Statistics();
+    Expect(stats.primary_misses == 1 && stats.fetchless_misses == 0,
+           "line-long write with a disabled byte is a primary miss");
+  }
+
+  void TestWholeLineWriteMissMergesIntoPendingRefill() {
+    CacheBench &bench = pending_refill_write_bench_;
+    CacheModuleTester view(bench.cache_);
+    const auto memory_block = Sequence(16, 0x10);
+    const auto data = Sequence(16, 0xA0);
+
+    auto *read = bench.core_.SendRead(0x04, 4);
+    Expect(bench.WaitForMemoryRequests(1, 32), "read miss reaches memory");
+    auto *write = bench.core_.SendWrite(0x00, data);
+    for (size_t i = 0; i < 8; ++i) {
+      bench.AdvanceCycle();
+    }
+    Expect(bench.memory_.request_count() == 1,
+           "whole-line write miss waits for the pending refill");
+    Expect(view.Mshr().tracked_sub_entries == 2,
+           "whole-line write miss merges into the pending refill");
+
+    bench.memory_.RespondAt(0, memory_block);
+    Expect(bench.WaitForCoreResponses(2, 32),
+           "read and write complete after the refill");
+    Expect(bench.core_.HasResponse(read) && bench.core_.HasResponse(write),
+           "read and write responses are observed");
+    Expect(PayloadData(read) == Slice(memory_block, 4, 4),
+           "older read observes the refilled data");
+    auto line = view.CachedLine(0x00);
+    Expect(line.has_value() && line->data == data && line->tag.dirty,
+           "merged write replays over the refilled line");
+    const auto stats = view.Statistics();
+    Expect(stats.secondary_misses == 1 && stats.fetchless_misses == 0,
+           "whole-line write miss counts as a secondary miss");
+  }
+
   void TestWriteBackDirtyVictimWriteback() {
     CacheModuleTester view(dirty_victim_bench_.cache_);
     const uint64_t victim_address = 0x00;
@@ -879,6 +1075,10 @@ class CacheModuleBasicTestRunner : public CacheModuleTestRunnerBase {
   CacheBench write_no_allocate_bench_;
   CacheBench write_through_bench_;
   CacheBench dirty_victim_bench_;
+  CacheBench fetchless_wb_bench_;
+  CacheBench fetchless_wt_bench_;
+  CacheBench partial_line_write_bench_;
+  CacheBench pending_refill_write_bench_;
   CacheBench non_cacheable_bench_;
   CacheBench core_bypass_bench_;
   CacheBench boundary_bench_;

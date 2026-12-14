@@ -11,21 +11,14 @@ namespace simtix::cache {
 
 namespace {
 
-// Victim reservations hold escapes only in write-back caches, the only ones
-// with dirty lines.
-[[maybe_unused]] size_t DirtyVictimEscapes(const Param &p) {
-  return p.write_hit_policy == WriteHitPolicy::kWriteBack
-             ? p.victim_buffer_entries
-             : 0;
-}
-
 /**
  * @brief Upper bound on lines with an active escape hazard in one cache.
  *
  * From increment to decrement, each escape occupies one finite slot: a memory
  * response credit, the bypass, tag, core-response or write-buffer input FIFO,
- * a write-buffer entry, or a dirty victim reservation. Update this sum when an
- * escape gains a new holder.
+ * or a write-buffer entry. A dirty victim holds its write-buffer entry as a
+ * reservation from its refill's tag stage until the data stage fills it.
+ * Update this sum when an escape gains a new holder.
  *
  * @param p Cache parameters.
  * @return Maximum number of distinct lines in line_escape_hazards_.
@@ -33,8 +26,7 @@ namespace {
 [[maybe_unused]] size_t MaxEscapeLines(const Param &p) {
   const size_t queue = p.pipeline_queue_size;
   const size_t response_credits = p.mshr_entries + queue;
-  return response_credits + 4 * queue + p.write_buffer_entries +
-         DirtyVictimEscapes(p);
+  return response_credits + 4 * queue + p.write_buffer_entries;
 }
 
 /**
@@ -42,8 +34,8 @@ namespace {
  *
  * A non-cacheable line holds only bypass escapes: response credits plus the
  * bypass, tag and core-response FIFOs. A cacheable line holds write and victim
- * escapes: the tag and write-buffer input FIFOs, write-buffer entries and
- * dirty victim reservations. A forwarded atomic to a cacheable line issues
+ * escapes: the tag and write-buffer input FIFOs and write-buffer entries,
+ * reserved ones included. A forwarded atomic to a cacheable line issues
  * only after the line drains, so it is then the line's only escape.
  *
  * @param p Cache parameters.
@@ -52,8 +44,7 @@ namespace {
 [[maybe_unused]] size_t MaxEscapesPerLine(const Param &p) {
   const size_t queue = p.pipeline_queue_size;
   const size_t bypass = p.mshr_entries + 4 * queue;
-  const size_t cached =
-      2 * queue + p.write_buffer_entries + DirtyVictimEscapes(p);
+  const size_t cached = 2 * queue + p.write_buffer_entries;
   return std::max(bypass, cached);
 }
 

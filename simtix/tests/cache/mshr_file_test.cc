@@ -19,7 +19,6 @@ using simtix::cache::MshrCore;
 using simtix::cache::Packet;
 using simtix::cache::PacketType;
 using simtix::cache::Param;
-using simtix::cache::VictimReservation;
 using Status = simtix::cache::MshrCore::ProbeResult::Status;
 
 Param MakeParam(size_t block_size, size_t mshr_entries,
@@ -77,10 +76,7 @@ MshrCore::PrimaryMissAllocation AllocatePrimaryMissWithId(MshrCore &mshr,
                                                           Packet *packet) {
   auto probe = mshr.ProbeMiss(*packet);
   REQUIRE(probe.status == Status::kAcceptablePrimaryMiss);
-  static size_t next_reservation = 0;
-  return mshr.AllocatePrimaryMiss(
-      probe.entry, packet,
-      VictimReservation({next_reservation++, next_reservation}));
+  return mshr.AllocatePrimaryMiss(probe.entry, packet);
 }
 
 uint64_t AllocatePrimaryMiss(MshrCore &mshr, Packet *packet) {
@@ -95,28 +91,6 @@ void AddSecondaryMiss(MshrCore &mshr, Packet *packet) {
 }
 
 }  // namespace
-
-SCENARIO("MSHR primary miss owns its victim reservation until refill",
-         "[cache][mshr][reservation]") {
-  PacketFactory packets;
-  MshrCore mshr(MakeParam(16, 1, 1));
-  Packet *miss = packets.ReadMiss(0x24, 4);
-  auto probe = mshr.ProbeMiss(*miss);
-  REQUIRE(probe.status == Status::kAcceptablePrimaryMiss);
-
-  const simtix::cache::VictimReservationId reservation_id{3, 7};
-  auto allocation = mshr.AllocatePrimaryMiss(probe.entry, miss,
-                                             VictimReservation(reservation_id));
-
-  CHECK(allocation.read_address == 0x20);
-  CHECK(allocation.mshr_id.generation != 0);
-  auto reservation = mshr.TakeVictimReservation(allocation.mshr_id);
-  CHECK(reservation.id() == reservation_id);
-
-  mshr.NotifyRefill(allocation.mshr_id);
-  REQUIRE(mshr.HasReplayPacket());
-  CHECK(mshr.PopReplayPacket() == miss);
-}
 
 SCENARIO("MSHR core allocates primary misses", "[cache][mshr]") {
   PacketFactory packets;
@@ -191,8 +165,6 @@ SCENARIO("MSHR core merges secondary misses and replays them on refill",
       mshr.AddSecondaryMiss(secondary_probe.entry, secondary);
 
       WHEN("the line is refilled") {
-        [[maybe_unused]] auto reservation =
-            mshr.TakeVictimReservation(refill.mshr_id);
         mshr.NotifyRefill(refill.mshr_id);
 
         THEN("the entry rejects same-line misses while replaying") {
@@ -288,11 +260,7 @@ SCENARIO("MSHR core drains one active replay entry at a time",
     AddSecondaryMiss(mshr, second_secondary);
 
     WHEN("both entries are refilled before the first entry drains") {
-      [[maybe_unused]] auto first_reservation =
-          mshr.TakeVictimReservation(first_refill.mshr_id);
       mshr.NotifyRefill(first_refill.mshr_id);
-      [[maybe_unused]] auto second_reservation =
-          mshr.TakeVictimReservation(second_refill.mshr_id);
       mshr.NotifyRefill(second_refill.mshr_id);
 
       THEN("the replay order is grouped by notify-refill entry") {

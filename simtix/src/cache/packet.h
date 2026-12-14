@@ -9,6 +9,7 @@
 #include <liblv/output.h>
 #include <tlm_core/tlm_2/tlm_generic_payload/tlm_gp.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -31,8 +32,6 @@ enum class PacketType {
   kRefill,
   kReplay,
   kMshrReadReq,
-  kVictimWriteReq,
-  kVictimWriteResp,
   kMemWriteReq,
   kMemWriteResp,
 };
@@ -67,14 +66,27 @@ class Packet {
   // cacheable address is bypassed but stays false, since its line may be local.
   bool is_non_cacheable = false;
 
-  // cache lookup metadata
-  bool is_hit = false;
-  // Whether this cache refill displaced a valid line, and whether that victim
-  // line is dirty.
+  // Data-array way that the tag stage assigned to this packet. Only the tag
+  // array sets it; the tag lookup's hit or miss lives in
+  // TagArray::AccessStatus and the stats, not here.
+  //
+  // Set: the data stage accesses this way.
+  //   - A core or replay request that hit reads or writes the resident line.
+  //   - A packet that installs a line writes the whole line there: a refill,
+  //     or a write miss whose payload covers the whole line. When
+  //     is_victim_dirty, the data stage first reads out the displaced line.
+  //
+  // Unset: the data stage leaves the data array alone. Either the packet has
+  // not passed the tag stage yet, or the tag stage handled it without a way:
+  //   - A bypass request or response.
+  //   - A write-no-allocate miss, which leaves through the write buffer.
+  //   - A miss held by the MSHR, which gets a way when it replays.
+  std::optional<Location> location;
+  // Whether installing this packet's line displaced a valid line, and whether
+  // that victim line is dirty.
   bool has_victim = false;
   bool is_victim_dirty = false;
   uint64_t victim_address = 0;
-  Location location;
   // Correlates a cache-owned read/refill packet with its logical MSHR entry.
   std::optional<MshrId> mshr_id = std::nullopt;
   // Whether no other packet of this MSHR entry follows this replay.
@@ -184,8 +196,7 @@ class Packet {
     payload_type_ = PayloadType::kNone;
     core_payload_ = nullptr;
     cache_owned_payload_ = nullptr;
-    is_hit = false;
-    location = {};
+    location.reset();
     has_victim = false;
     is_victim_dirty = false;
     victim_address = 0;
@@ -199,6 +210,28 @@ class Packet {
   tlm::tlm_generic_payload *core_payload_ = nullptr;
   MemPayload *cache_owned_payload_ = nullptr;
 };
+
+/**
+ * @brief Check whether a payload enables every byte of its data.
+ *
+ * A byte-enable array shorter than the data repeats over it, so its first
+ * min(byte-enable length, data length) entries cover every data byte.
+ *
+ * @param gp Payload to inspect.
+ * @return true when the payload has no byte enables or enables every byte.
+ */
+inline bool EnablesEveryByte(const tlm::tlm_generic_payload &gp) {
+  const unsigned char *byte_enable = gp.get_byte_enable_ptr();
+  if (byte_enable == nullptr) {
+    return true;
+  }
+  const size_t length =
+      std::min<size_t>(gp.get_byte_enable_length(), gp.get_data_length());
+  return std::all_of(byte_enable, byte_enable + length,
+                     [](unsigned char enable) {
+                       return enable == TLM_BYTE_ENABLED;
+                     });
+}
 
 /**
  * @brief Record packet derivation for debug and trace consumers.

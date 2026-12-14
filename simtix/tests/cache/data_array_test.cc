@@ -85,7 +85,6 @@ class PacketBuilder {
   const std::optional<VictimInfo> &victim() const { return victim_; }
 
   PacketBuilder &SetLocation(Location location) {
-    packet_.is_hit = true;
     packet_.location = location;
     return *this;
   }

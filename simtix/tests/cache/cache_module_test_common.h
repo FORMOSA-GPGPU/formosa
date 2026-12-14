@@ -196,6 +196,7 @@ class CacheModuleTester {
     int64_t total_misses = 0;
     int64_t primary_misses = 0;
     int64_t secondary_misses = 0;
+    int64_t fetchless_misses = 0;
     int64_t total_evictions = 0;
     int64_t total_requests = 0;
     double hit_rate = 0.0;
@@ -303,6 +304,7 @@ class CacheModuleTester {
         .total_misses = static_cast<int64_t>(dut_.stats_.total_misses),
         .primary_misses = static_cast<int64_t>(dut_.stats_.primary_misses),
         .secondary_misses = static_cast<int64_t>(dut_.stats_.secondary_misses),
+        .fetchless_misses = static_cast<int64_t>(dut_.stats_.fetchless_misses),
         .total_evictions = static_cast<int64_t>(dut_.stats_.total_evictions),
         .total_requests = static_cast<int64_t>(dut_.stats_.total_requests),
         .hit_rate = static_cast<double>(dut_.stats_.hit_rate),
@@ -439,6 +441,14 @@ class CoreEndpoint : public sc_core::sc_module {
                 0, write_ack_tag);
   }
 
+  // byte_enable has one TLM_BYTE_ENABLED or TLM_BYTE_DISABLED per data byte.
+  tlm::tlm_generic_payload *SendWriteWithByteEnable(
+      uint64_t address, std::vector<uint8_t> data,
+      std::vector<uint8_t> byte_enable) {
+    return Send(address, tlm::TLM_WRITE_COMMAND, std::move(data), std::nullopt,
+                0, std::nullopt, std::move(byte_enable));
+  }
+
   tlm::tlm_generic_payload *SendAtomic(uint64_t address,
                                        std::vector<uint8_t> operand,
                                        simtix::AtomicExtension::Op op,
@@ -478,7 +488,8 @@ class CoreEndpoint : public sc_core::sc_module {
       uint64_t address, tlm::tlm_command command, std::vector<uint8_t> data,
       std::optional<simtix::AtomicExtension::Op> atomic_op = std::nullopt,
       uint64_t compare_value = 0,
-      std::optional<uint64_t> write_ack_tag = std::nullopt) {
+      std::optional<uint64_t> write_ack_tag = std::nullopt,
+      std::vector<uint8_t> byte_enable = {}) {
     auto payload = std::make_unique<tlm::tlm_generic_payload>();
     auto owned_data = std::make_unique<std::vector<uint8_t>>(std::move(data));
     payload->set_address(address);
@@ -500,6 +511,14 @@ class CoreEndpoint : public sc_core::sc_module {
       ext->tag = *write_ack_tag;
       payload->set_extension(ext.get());
       write_ack_exts_.push_back(std::move(ext));
+    }
+
+    if (!byte_enable.empty()) {
+      auto owned_byte_enable =
+          std::make_unique<std::vector<uint8_t>>(std::move(byte_enable));
+      payload->set_byte_enable_ptr(owned_byte_enable->data());
+      payload->set_byte_enable_length(owned_byte_enable->size());
+      owned_data_.push_back(std::move(owned_byte_enable));
     }
 
     tlm::tlm_generic_payload *gp = payload.get();

@@ -25,7 +25,6 @@ using simtix::cache::MshrFile;
 using simtix::cache::Packet;
 using simtix::cache::PacketType;
 using simtix::cache::Param;
-using simtix::cache::VictimReservation;
 
 Param MakeParam(size_t block_size, size_t mshr_entries,
                 size_t mshr_subentries) {
@@ -252,19 +251,12 @@ class MshrFileTester : public sc_core::sc_module {
     if (it == mshr_ids_.end()) {
       return;
     }
-    (void)dut_.TakeVictimReservation(it->second);
     MshrFile::RefillNotify notify{.address = address, .mshr_id = it->second};
     Expect(mshr_refill_notify_.nb_put(notify), "refill notify is enqueued");
   }
 
   MshrFile::AcceptStatus AcceptMiss(Packet *packet) {
-    if (dut_.ProbeMiss(*packet) !=
-        MshrFile::ProbeStatus::kAcceptablePrimaryMiss) {
-      return dut_.TryAcceptMiss(packet);
-    }
-    VictimReservation reservation(
-        {next_reservation_index_++, next_reservation_index_});
-    return dut_.TryAcceptMiss(packet, &reservation);
+    return dut_.TryAcceptMiss(packet);
   }
 
   void PutMemReq(Packet *packet) {
@@ -303,7 +295,6 @@ class MshrFileTester : public sc_core::sc_module {
   tlm::tlm_fifo<Packet *> mshr_mem_req_;
   tlm::tlm_fifo<MshrFile::RefillNotify> mshr_refill_notify_;
   tlm::tlm_fifo<Packet *> mshr_replay_;
-  size_t next_reservation_index_ = 0;
   std::unordered_map<uint64_t, simtix::cache::MshrId> mshr_ids_;
 };
 

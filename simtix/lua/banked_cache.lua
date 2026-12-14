@@ -69,6 +69,12 @@ local function add_aggregate_stats(group, banks)
     { "total_misses", "Total number of misses in cache" },
     { "primary_misses", "Number of misses that allocate a new MSHR entry" },
     { "secondary_misses", "Number of misses merged into an existing MSHR entry" },
+    {
+      "fetchless_misses",
+      "Write misses with no MSHR entry for their line that install the line without reading it "
+        .. "from memory, because the write covers the whole line; each also counts in "
+        .. "total_misses, and none in primary_misses or secondary_misses",
+    },
     { "total_evictions", "Total number of cache lines evicted" },
     { "total_requests", "Total number of requests" },
   }
