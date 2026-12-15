@@ -92,24 +92,19 @@ assert(default_cache.write_hit_policy == "WriteBack")
 assert(default_cache.cache_size_bytes == Config.system.shared_cache.cache_size_bytes)
 assert(default_cache.block_size_bytes == Config.system.cache_block_size)
 assert(default_cache.atomic_linearization == true)
-local regions = Config.system:effective_non_cacheable_regions()
-for i, region in ipairs(regions) do
-  assert(default_cache.non_cacheable_regions[i].addr == region.addr)
-  assert(default_cache.non_cacheable_regions[i].size == region.size)
-end
+-- Non-cacheable regions belong to the SM D-caches: the shared cache takes
+-- neither the defaults nor an override.
+assert(default_cache.non_cacheable_regions == nil, "the shared cache must not bypass DDR")
+Config:override({
+  system = { non_cacheable_regions = { { addr = addr.global_mem_base, size = 0x1000 } } },
+})
+assert(Config.system:shared_cache_param().non_cacheable_regions == nil)
 Config:override({ system = { shared_cache = { ways = 4, set_index_function = "modulo" } } })
 local configured_cache = Config.system:shared_cache_param()
 assert(configured_cache.ways == 4)
 assert(configured_cache.set_index_function == "modulo")
 for key, value in pairs(default_cache) do
-  if key == "non_cacheable_regions" then
-    for i, region in ipairs(value) do
-      assert(configured_cache[key][i].addr == region.addr)
-      assert(configured_cache[key][i].size == region.size)
-    end
-  elseif key ~= "ways" and key ~= "set_index_function" then
-    assert(configured_cache[key] == value)
-  end
+  if key ~= "ways" and key ~= "set_index_function" then assert(configured_cache[key] == value) end
 end
 local cache_ok, cache_message = pcall(
   function() Config:override({ system = { shared_cache = { wayz = 4 } } }) end
@@ -122,5 +117,12 @@ assert(tostring(cache_message):match("system%.shared_cache%.wayz"))
 assert(default_cache.write_buffer_entries == default_cache.mshr_entries + 1)
 Config:override({ system = { shared_cache = { write_buffer_entries = 8 } } })
 assert(Config.system:shared_cache_param().write_buffer_entries == 8)
+
+-- Both DMA engines move one block of the cache block size in effect, so
+-- overriding only the block size keeps the system buildable.
+Config:override({ system = { cache_block_size = 32 } })
+local dma_param = Config.system:dma_param()
+assert(dma_param.block_size_bytes == 32)
+Config:override({ system = { cache_block_size = 64 } })
 
 print("Ilha config tests passed")

@@ -30,6 +30,9 @@ local SystemConfig = {
     set_index_function = "ipoly",
   },
   cache_block_size = 64,
+  -- System address ranges the SM D-caches bypass; empty selects the platform's
+  -- defaults. The shared cache takes none: every master reaches DDR through it,
+  -- so its lines are never stale.
   non_cacheable_regions = {},
   -- Perfetto tracks to record when lv is built with Perfetto. None of them
   -- changes simulated timing.
@@ -79,8 +82,8 @@ local Config = {
         -- Safe only while requests to one address stay in issue order until
         -- served. The bank and SM muxes preserve order; fab_sys preserves
         -- it for overlapping ranges from the same source to the same target,
-        -- and L2 keeps same-line order on its cached path (tag array, MSHR)
-        -- and serializes same-line bypass requests because its overlap is off.
+        -- and L2 serves every request on its cached path (tag array, MSHR),
+        -- which keeps same-line order.
         allow_same_line_bypass_overlap = true,
       },
     },
@@ -153,6 +156,7 @@ function SystemConfig:global_alloc_base(address_map)
   return math.ceil((map.stack_base + stacks) / align) * align
 end
 
+--- Regions for the SM D-caches, in system addresses.
 ---@return {addr: integer, size: integer}[]
 function SystemConfig:effective_non_cacheable_regions()
   if #self.non_cacheable_regions > 0 then return self.non_cacheable_regions end
@@ -166,7 +170,6 @@ end
 function SystemConfig:shared_cache_param()
   local param = copy(self.shared_cache)
   param.block_size_bytes = self.cache_block_size
-  param.non_cacheable_regions = self:effective_non_cacheable_regions()
   return param
 end
 
@@ -223,6 +226,16 @@ function SystemConfig:validate()
     self:global_alloc_base() < addr.global_mem_base + addr.global_mem_size,
     "system.num_sm * wg_resident_limit * threads_per_core stacks must leave global memory"
   )
+end
+
+---@return dma.DMA.Param
+function SystemConfig:dma_param()
+  return {
+    fifo_size = 2,
+    block_size_bytes = self.cache_block_size,
+    max_outstanding = 32,
+    pftrace = self.trace.dma,
+  }
 end
 
 ---@param overrides {system?: ilha.system_config, sm?: {module?: string, param?: table<string, any>}}

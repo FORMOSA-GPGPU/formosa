@@ -4,7 +4,7 @@
 --
 -- Dual-port DMA unit test.
 --
--- Bench topology (one engine, two memories):
+-- Bench topology (one engine, two memories; built once per engine configuration):
 --
 --                  ┌───────────┐
 --                  │ Initiator │  (programs CSR / polls STATUS)
@@ -26,30 +26,72 @@
 -- System-level Host/Device DMA are two instances of this class with different
 -- port bindings; this test covers the dual-port engine itself.
 
-local initiator = simple.Initiator("initiator")
-local engine = dma.DMA("dma", { fifo_size = 4 })
-local mem_param = { size = 0x100, latency = 1, fifo_size = 1 }
-local mem0 = simple.Memory("mem0", mem_param)
-local mem1 = simple.Memory("mem1", mem_param)
-
-local xbar = nic.XBar("xbar", 3, {
-  { addr = 0x0, size = 0x28 },
-  { addr = 0x100, size = 0x100 },
-  { addr = 0x200, size = 0x100 },
-})
-
 local period = sc.time(10, sc.time_unit.NS)
 local clock = sc.clock("clock", period)
-initiator.clock = clock
-mem0.clock = clock
-mem1.clock = clock
 
-xbar.mem_side[1].target = engine.slave_port
-xbar.mem_side[2].target = mem0.port
-xbar.mem_side[3].target = mem1.port
-engine.port0_target = xbar.core_side
-engine.port1_target = xbar.core_side
-initiator.target = xbar.core_side
+-- A pipelined link: requests in flight overlap its latency, as on a system
+-- fabric.
+local link_timing = {
+  period = period,
+  forward_cycles = 3,
+  response_cycles = 1,
+  bytes_per_cycle = 16,
+}
+
+-- mem0 @0x100, mem1 @0x200, mem2 @0x300; 0x400 and above are unmapped.
+-- `mem1_latency` makes mem1 slower than its neighbours. `mem1_size` leaves the
+-- rest of mem1's window unbacked, so an access there fails after that latency.
+local function make_bench(tag, engine_param, mem1_latency, mem1_size)
+  local function mem_param(latency, size)
+    return { size = size or 0x100, latency = latency, fifo_size = 1 }
+  end
+  local bench = {
+    initiator = simple.Initiator(tag .. "_initiator"),
+    engine = dma.DMA(tag .. "_dma", engine_param),
+    mem0 = simple.Memory(tag .. "_mem0", mem_param(1)),
+    mem1 = simple.Memory(tag .. "_mem1", mem_param(mem1_latency or 1, mem1_size)),
+    mem2 = simple.Memory(tag .. "_mem2", mem_param(1)),
+    xbar = nic.XBar(tag .. "_xbar", 3, {
+      { addr = 0x0, size = 0x28 },
+      { addr = 0x100, size = 0x100 },
+      { addr = 0x200, size = 0x100 },
+      { addr = 0x300, size = 0x100 },
+    }, link_timing),
+  }
+  bench.initiator.clock = clock
+  bench.mem0.clock = clock
+  bench.mem1.clock = clock
+  bench.mem2.clock = clock
+
+  bench.xbar.mem_side[1].target = bench.engine.slave_port
+  bench.xbar.mem_side[2].target = bench.mem0.port
+  bench.xbar.mem_side[3].target = bench.mem1.port
+  bench.xbar.mem_side[4].target = bench.mem2.port
+  bench.engine.port0_target = bench.xbar.core_side
+  bench.engine.port1_target = bench.xbar.core_side
+  bench.initiator.target = bench.xbar.core_side
+  return bench
+end
+
+-- The default engine moves whole 64-byte blocks.
+local default = make_bench("default", { fifo_size = 4 })
+-- Whole 32-byte blocks, for a platform with smaller cache blocks.
+local small_block = make_bench("small_block", { fifo_size = 4, block_size_bytes = 32 })
+-- 8-byte blocks cut a small copy into many transactions, with one or four in
+-- flight; mem1 is slow so a transaction to it can finish after a later one to
+-- mem2.
+local serial = make_bench("serial", { fifo_size = 4, block_size_bytes = 8 }, 20)
+local deep = make_bench("deep", { fifo_size = 4, block_size_bytes = 8, max_outstanding = 4 }, 20)
+-- The in-flight limit has no upper bound; the port FIFOs grow with it.
+local wider = make_bench("wider", { fifo_size = 4, block_size_bytes = 8, max_outstanding = 32 }, 20)
+-- Slow mem1 backs only 0x200-0x27f, so a read at 0x280 fails late.
+local late = make_bench("late", { fifo_size = 4, block_size_bytes = 8 }, 20, 0x80)
+
+-- LV_FATAL rejects an empty block, which cannot make progress.
+assert(
+  not pcall(dma.DMA, "bad_dma", { block_size_bytes = 0 }),
+  "block_size_bytes = 0 must be rejected"
+)
 
 -- Encode a Lua number as little-endian int64/uint64 without using 2^64
 -- (IEEE doubles cannot represent all integers near 2^64).
@@ -83,25 +125,30 @@ local function u64_le(value)
   return bytes
 end
 
-local function write64(addr, value) initiator:add_payload({ addr = addr, data = u64_le(value) }) end
-
-local function read64(addr) initiator:add_payload({ addr = addr, size = 8 }) end
-
-local function drain_read_data()
-  local last = nil
-  local data = initiator:get_read_data()
-  while data do
-    local v = 0
-    local mul = 1
-    for i = 1, 8 do
-      v = v + data[i] * mul
-      mul = mul * 256
-    end
-    last = v
-    data = initiator:get_read_data()
+-- Issue one request and run until the initiator completes it.
+local function request(bench, payload)
+  local target = bench.initiator:completed_count() + 1
+  bench.initiator:add_payload(payload)
+  for _ = 1, 100 do
+    sc.start(period)
+    if bench.initiator:completed_count() == target then return end
   end
-  return last
+  error("CSR request timed out")
 end
+
+local function read_csr(bench, addr)
+  request(bench, { addr = addr, size = 8 })
+  local data = bench.initiator:get_read_data()
+  local value = 0
+  local mul = 1
+  for i = 1, 8 do
+    value = value + data[i] * mul
+    mul = mul * 256
+  end
+  return value
+end
+
+local function read_status(bench) return read_csr(bench, 0x20) end
 
 local function assert_bytes(actual, expected, label)
   for i = 1, #expected do
@@ -118,35 +165,219 @@ local function assert_bytes(actual, expected, label)
   end
 end
 
-local function run_copy(addr0, addr1, size, wait_cycles)
-  write64(0x08, addr0)
-  write64(0x10, addr1)
-  write64(0x18, size)
-  write64(0x00, 1) -- START
-  -- Poll until completion; an unclocked router can return an entire batch
-  -- of status reads before the DMA's memory transactions have finished.
+local function total_writes(memory)
+  local record = memory.stats:dump_toml():match("total_writes%]([^%[]*)")
+  assert(record, "missing total_writes")
+  return tonumber(assert(record:match("\nval = ([^\n]+)")))
+end
+
+local STATUS_DONE = 2
+local STATUS_BUS_ERROR = 3
+
+-- Program one copy, poll until it leaves Busy and return the elapsed time.
+local function run_copy(bench, addr0, addr1, size, want_status)
+  want_status = want_status or STATUS_DONE
+  request(bench, { addr = 0x08, data = u64_le(addr0) })
+  request(bench, { addr = 0x10, data = u64_le(addr1) })
+  request(bench, { addr = 0x18, data = u64_le(size) })
+  local started = sc.time_stamp()
+  request(bench, { addr = 0x00, data = u64_le(1) }) -- START
   local status
-  for _ = 1, wait_cycles do
-    read64(0x20) -- STATUS
-    sc.start(period)
-    status = drain_read_data() or status
-    if status == 2 then return end
+  for _ = 1, 1000 do
+    status = read_status(bench)
+    if status ~= 1 then break end -- leaves Busy
   end
-  error("DMA did not complete, last status=" .. tostring(status) .. " size=" .. tostring(size))
+  assert(
+    status == want_status,
+    string.format(
+      "DMA ended with status %s, want %d (size %d)",
+      tostring(status),
+      want_status,
+      size
+    )
+  )
+  return sc.time_stamp() - started
+end
+
+local function pattern(size, seed)
+  local bytes = {}
+  for i = 1, size do
+    bytes[i] = (i * 37 + seed) % 256
+  end
+  return bytes
+end
+
+local function slice(bytes, first, last)
+  local out = {}
+  for i = first, last do
+    out[#out + 1] = bytes[i]
+  end
+  return out
+end
+
+local function zeros(size)
+  local bytes = {}
+  for i = 1, size do
+    bytes[i] = 0
+  end
+  return bytes
 end
 
 -- Case 1: SIZE > 0, port0 → port1 (mem0 → mem1)
 local pattern_fwd = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 }
-mem0:write_bytes(0x0, pattern_fwd)
-mem1:write_bytes(0x0, { 0, 0, 0, 0, 0, 0, 0, 0 })
-run_copy(0x100, 0x200, 8, 200)
-assert_bytes(mem1:read_bytes(0x0, 8), pattern_fwd, "positive SIZE mem1")
+default.mem0:write_bytes(0x0, pattern_fwd)
+default.mem1:write_bytes(0x0, zeros(8))
+run_copy(default, 0x100, 0x200, 8)
+assert_bytes(default.mem1:read_bytes(0x0, 8), pattern_fwd, "positive SIZE mem1")
 
 -- Case 2: SIZE < 0, port1 → port0 (mem1 → mem0)
 local pattern_rev = { 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01, 0x02 }
-mem1:write_bytes(0x0, pattern_rev)
-mem0:write_bytes(0x0, { 0, 0, 0, 0, 0, 0, 0, 0 })
-run_copy(0x100, 0x200, -8, 200)
-assert_bytes(mem0:read_bytes(0x0, 8), pattern_rev, "negative SIZE mem0")
+default.mem1:write_bytes(0x0, pattern_rev)
+default.mem0:write_bytes(0x0, zeros(8))
+run_copy(default, 0x100, 0x200, -8)
+assert_bytes(default.mem0:read_bytes(0x0, 8), pattern_rev, "negative SIZE mem0")
+
+-- Case 3: an aligned 128-byte copy takes one write per 64-byte block.
+do
+  local data = pattern(128, 3)
+  default.mem0:write_bytes(0x0, data)
+  default.mem1:write_bytes(0x0, zeros(128))
+  local before = total_writes(default.mem1)
+  run_copy(default, 0x100, 0x200, 128)
+  assert_bytes(default.mem1:read_bytes(0x0, 128), data, "aligned copy")
+  local writes = total_writes(default.mem1) - before
+  assert(writes == 2, string.format("aligned copy took %d writes, want 2", writes))
+end
+
+-- Case 4: a transaction ends at the next 64-byte block boundary of either side.
+-- src 0x110 (block offset 16), dst 0x230 (offset 48), 96 bytes:
+-- 16 (dst block end), 32 (src block end), 32 (dst block end), 16 = 4 writes.
+do
+  local data = pattern(96, 7)
+  default.mem0:write_bytes(0x10, data)
+  default.mem1:write_bytes(0x00, pattern(0x100, 11))
+  local guard_before = default.mem1:read_bytes(0x2f, 1)[1]
+  local guard_after = default.mem1:read_bytes(0x90, 1)[1]
+  local before = total_writes(default.mem1)
+  run_copy(default, 0x110, 0x230, 96)
+  assert_bytes(default.mem1:read_bytes(0x30, 96), data, "unaligned copy")
+  assert(default.mem1:read_bytes(0x2f, 1)[1] == guard_before, "write before destination")
+  assert(default.mem1:read_bytes(0x90, 1)[1] == guard_after, "write past destination")
+  local writes = total_writes(default.mem1) - before
+  assert(writes == 4, string.format("unaligned copy took %d writes, want 4", writes))
+end
+
+-- Case 4b: the configured block size, not 64 bytes, bounds each transaction.
+-- src 0x110 (32-byte block offset 16), dst 0x200 (offset 0), 128 bytes: every
+-- 32-byte block boundary on either side cuts a 16-byte write, 8 in all; with
+-- 64-byte blocks the copy would take 6.
+do
+  local data = pattern(128, 13)
+  small_block.mem0:write_bytes(0x10, data)
+  small_block.mem1:write_bytes(0x00, zeros(128))
+  local before = total_writes(small_block.mem1)
+  run_copy(small_block, 0x110, 0x200, 128)
+  assert_bytes(small_block.mem1:read_bytes(0x00, 128), data, "32-byte block copy")
+  local writes = total_writes(small_block.mem1) - before
+  assert(writes == 8, string.format("32-byte block copy took %d writes, want 8", writes))
+end
+
+-- Case 5: four transactions in flight overlap the link round trips that one in
+-- flight waits for, so the same copy between fast memories finishes sooner.
+do
+  local elapsed = {}
+  for _, bench in ipairs({ serial, deep }) do
+    local data = pattern(128, 13)
+    bench.mem0:write_bytes(0x0, data)
+    elapsed[bench] = run_copy(bench, 0x100, 0x300, 128)
+    assert_bytes(bench.mem2:read_bytes(0x0, 128), data, "pipelined copy")
+  end
+  assert(
+    elapsed[deep] * (1 / 0.75) < elapsed[serial],
+    string.format(
+      "4 in flight took %s, 1 in flight %s",
+      tostring(elapsed[deep]),
+      tostring(elapsed[serial])
+    )
+  )
+end
+
+-- Case 6: responses out of order. The copy crosses from slow mem1 into fast
+-- mem2, so transactions to mem2 complete before earlier ones to mem1;
+-- each must still land at its own destination.
+do
+  -- Reads out of order: mem1/mem2 → mem0.
+  local data = pattern(128, 17)
+  deep.mem1:write_bytes(0xc0, slice(data, 1, 64))
+  deep.mem2:write_bytes(0x00, slice(data, 65, 128))
+  deep.mem0:write_bytes(0x0, zeros(128))
+  run_copy(deep, 0x2c0, 0x100, 128)
+  assert_bytes(deep.mem0:read_bytes(0x0, 128), data, "out-of-order reads")
+  -- Writes out of order: mem0 → mem1/mem2.
+  data = pattern(128, 19)
+  deep.mem0:write_bytes(0x0, data)
+  deep.mem1:write_bytes(0xc0, zeros(64))
+  deep.mem2:write_bytes(0x00, zeros(64))
+  run_copy(deep, 0x100, 0x2c0, 128)
+  assert_bytes(deep.mem1:read_bytes(0xc0, 64), slice(data, 1, 64), "out-of-order writes")
+  assert_bytes(deep.mem2:read_bytes(0x00, 64), slice(data, 65, 128), "out-of-order writes")
+end
+
+-- Case 7: a bus error with transactions in flight reports BUS_ERROR only once
+-- the engine has stopped, so it takes the next copy's CSR writes and START at
+-- once, and nothing of the failed copy leaks into the next one.
+-- - write: the second write fails while reads from slow mem1 are still in
+--   flight, and the next copy starts as soon as BUS_ERROR shows.
+-- - read: the source runs past mem2 while writes to slow mem1 are still in
+--   flight; none of them may land after BUS_ERROR shows.
+local function copy_after_error(label)
+  local data = pattern(128, 31)
+  deep.mem0:write_bytes(0x80, data)
+  deep.mem2:write_bytes(0x00, zeros(128))
+  run_copy(deep, 0x180, 0x300, 128)
+  assert_bytes(deep.mem2:read_bytes(0x00, 128), data, "copy after a " .. label .. " error")
+end
+
+do
+  deep.mem1:write_bytes(0x0, pattern(128, 23))
+  run_copy(deep, 0x200, 0x3f8, 128, STATUS_BUS_ERROR) -- destination runs past mem2
+  copy_after_error("write")
+end
+
+do
+  deep.mem2:write_bytes(0xe0, pattern(32, 29))
+  run_copy(deep, 0x3e0, 0x200, 64, STATUS_BUS_ERROR) -- source runs past mem2
+  local writes = total_writes(deep.mem1)
+  request(deep, { addr = 0x08, data = u64_le(0x180) })
+  assert(read_csr(deep, 0x08) == 0x180, "ADDR0 rejected after a read error")
+  for _ = 1, 300 do
+    sc.start(period)
+  end
+  assert(total_writes(deep.mem1) == writes, "a write landed after the read error was reported")
+  copy_after_error("read")
+end
+
+-- Case 7b: the write fails first and a slow read fails afterwards. The read
+-- side's error marker reaches the FIFO as it finishes, and BUS_ERROR waits for
+-- it, so the next copy does not inherit it. The copy writes to unmapped 0x400
+-- and reads 0x278 (backed) then 0x280 (past what slow mem1 backs).
+do
+  run_copy(late, 0x278, 0x400, 16, STATUS_BUS_ERROR)
+  local data = pattern(8, 41)
+  late.mem0:write_bytes(0x0, data)
+  late.mem1:write_bytes(0x0, zeros(8))
+  run_copy(late, 0x100, 0x200, 8)
+  assert_bytes(late.mem1:read_bytes(0x0, 8), data, "copy after a late read error")
+end
+
+-- Case 8: the in-flight limit has no upper bound. With 32 in flight, a
+-- 256-byte copy in 8-byte blocks into slow mem1 completes intact.
+do
+  local data = pattern(256, 37)
+  wider.mem0:write_bytes(0x0, data)
+  wider.mem1:write_bytes(0x0, zeros(256))
+  run_copy(wider, 0x100, 0x200, 256)
+  assert_bytes(wider.mem1:read_bytes(0x0, 256), data, "32 in flight")
+end
 
 print("dma unit test passed")

@@ -47,8 +47,8 @@ local period = sc.time(1, sc.time_unit.NS)
 local clock = sc.clock("clock", period)
 
 -- Compose the ilha-configured L1 D, SM Mux, fab_sys-style XBar and L2.
--- The tested DDR addresses become offsets: L2 caches the normal case and
--- bypasses the translated sm_printbuf window.
+-- L1 bypasses the tested DDR addresses and L2, which sees them as offsets,
+-- caches them all.
 local function build(label)
   local initiator = simple.OutstandingInitiator(label .. "_initiator")
   -- Complete the copied L1 D parameters as simtix/lua/pipelined_sm.lua does.
@@ -126,7 +126,7 @@ local function wait_completed(target, label)
   error(label .. " timed out")
 end
 
-local function check_chain(label, payloads, expected_reads, route, miss_state)
+local function check_chain(label, payloads, expected_reads, miss_state)
   local before = snapshot_counters()
   local target = source:completed_count() + #payloads
   for _, payload in ipairs(payloads) do
@@ -145,11 +145,7 @@ local function check_chain(label, payloads, expected_reads, route, miss_state)
     delta[key] = delta[key] - previous
   end
   assert(delta.l1_cached == 0 and delta.l1_bypass == #payloads, label .. " L1 bypass route")
-  local cached = route == "cached" and #payloads or 0
-  assert(
-    delta.l2_cached == cached and delta.l2_bypass == #payloads - cached,
-    label .. " L2 " .. route .. " route"
-  )
+  assert(delta.l2_cached == #payloads and delta.l2_bypass == 0, label .. " L2 cached route")
   if miss_state == "cold" then
     assert(delta.primary == 1, label .. " must allocate one primary miss")
     -- A merged request reached L2 before the first refill completed. This
@@ -182,7 +178,7 @@ local function check_chain(label, payloads, expected_reads, route, miss_state)
   assert(source:get_read_data() == nil, label .. " extra final response")
 end
 
-local function check_same_address(label, address, seed, route, miss_state)
+local function check_same_address(label, address, seed, miss_state)
   local first = sequence(4, 0x10 * seed, seed)
   local second = sequence(4, 0x10 * (seed + 1), seed + 1)
   check_chain(label, {
@@ -190,15 +186,15 @@ local function check_same_address(label, address, seed, route, miss_state)
     { addr = address, size = 4 },
     { addr = address, data = second },
     { addr = address, size = 4 },
-  }, { first, second }, route, miss_state)
+  }, { first, second }, miss_state)
 end
 
 -- Four queued requests put pressure on two MSHR targets. Their data values
 -- check W-R and R-W order; direct W-W order is covered by
 -- TestCachedSameAddressOrderDuringMiss in cache_module_hazard_test.cc.
 local cached_address = addr.noncache_region_base + 0x40
-check_same_address("cached cold", cached_address, 1, "cached", "cold")
-check_same_address("cached warm", cached_address, 3, "cached", "warm")
+check_same_address("cached cold", cached_address, 1, "cold")
+check_same_address("cached warm", cached_address, 3, "warm")
 
 local partial_address = addr.noncache_region_base + 0xc0
 local wide = { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17 }
@@ -211,7 +207,7 @@ check_chain("partial overlap", {
 }, {
   { 0x14, 0x15, 0x16, 0x17 },
   { 0x10, 0x11, 0x12, 0x13, 0x20, 0x21, 0x22, 0x23 },
-}, "cached")
+})
 
 -- A 32-byte write needs two fabric beats. A following read of any of
 -- those bytes must see the write, including when its start address differs.
@@ -221,17 +217,16 @@ for _, offset in ipairs({ 0, 4 }) do
   check_chain("two-beat write, read offset " .. offset, {
     { addr = address, data = data },
     { addr = address + offset, size = 4 },
-  }, { sequence(4, offset + 1, 1) }, "cached", "cold")
+  }, { sequence(4, offset + 1, 1) }, "cold")
 end
 
-local bypass_address = addr.global_mem_base + addr.sm_printbuf_base
+-- The L2 offset of this address equals the SM address of the printbuf window,
+-- a non-cacheable range of L1. L2 must not apply L1's ranges to its offsets.
+local aliased_address = addr.global_mem_base + addr.sm_printbuf_base
 assert(
-  bypass_address >= addr.noncache_region_base
-    and bypass_address < addr.noncache_region_base + addr.noncache_region_size,
-  "L2 bypass word must lie in the L1 non-cacheable region"
+  aliased_address >= addr.noncache_region_base
+    and aliased_address < addr.noncache_region_base + addr.noncache_region_size,
+  "the aliased word must lie in the L1 non-cacheable region"
 )
--- This checks the translated bypass route and values. FIFO memory does not
--- prove L2 serialization: TestSameLineBypassOverlap's default-off unit case
--- protects that behavior; ilha L2 leaves overlap at the Cache schema default.
-check_same_address("L2 bypass", bypass_address, 5, "bypass")
+check_same_address("printbuf alias", aliased_address, 5, "cold")
 print("[PASS] composed bypass ordering, overlap, routes and final values verified")

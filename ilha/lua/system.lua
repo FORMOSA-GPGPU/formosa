@@ -273,8 +273,8 @@ function System.new(name, config, opts)
     },
   })
   self._host = assert(opts.host, "opts.host: a host interface from ilha.host")()
-  self._host_dma = dma.DMA("host_dma", { fifo_size = 2, pftrace = system.trace.dma })
-  self._device_dma = dma.DMA("device_dma", { fifo_size = 2, pftrace = system.trace.dma })
+  self._host_dma = dma.DMA("host_dma", system:dma_param())
+  self._device_dma = dma.DMA("device_dma", system:dma_param())
   local function u64_le(value)
     local bytes = {}
     for i = 1, 8 do

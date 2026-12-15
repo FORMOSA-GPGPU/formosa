@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <vector>
 
@@ -21,6 +22,37 @@ namespace {
 
 constexpr size_t kCopySize = 37;
 constexpr uintptr_t kOnchipAddress = FSA_ONCHIP_GMEM_BASE + 0x100;
+
+// Host DMA cuts a copy at 64-byte blocks on both sides, so where a host buffer
+// starts within its block changes the device-side traffic. Every host buffer
+// here starts on a block, so runs whose environments differ, such as the
+// trace-invariance runs with and without a label, see the same simulation.
+constexpr size_t kDmaBufferAlign = 64;
+
+// Heap buffers for copies longer than kCopySize, starting on a block.
+template <typename T>
+struct DmaBufferAllocator {
+  using value_type = T;
+  DmaBufferAllocator() = default;
+  template <typename U>
+  explicit DmaBufferAllocator(const DmaBufferAllocator<U> &) {}
+  T *allocate(size_t n) {
+    return static_cast<T *>(
+        ::operator new(n * sizeof(T), std::align_val_t{kDmaBufferAlign}));
+  }
+  void deallocate(T *p, size_t) {
+    ::operator delete(p, std::align_val_t{kDmaBufferAlign});
+  }
+  friend bool operator==(const DmaBufferAllocator &,
+                         const DmaBufferAllocator &) {
+    return true;
+  }
+  friend bool operator!=(const DmaBufferAllocator &,
+                         const DmaBufferAllocator &) {
+    return false;
+  }
+};
+using DmaBuffer = std::vector<uint8_t, DmaBufferAllocator<uint8_t>>;
 
 FsaMemoryCopyInfo make_copy(FsaMemoryDomain src_domain, uint64_t src_addr,
                             FsaMemoryDomain dst_domain, uint64_t dst_addr,
@@ -87,7 +119,7 @@ bool run_device_to_host_copy(uintptr_t source,
 
 bool run_copy(uintptr_t source, uintptr_t destination,
               const std::array<uint8_t, kCopySize> &input) {
-  std::array<uint8_t, kCopySize> output{};
+  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> output{};
   if (!run_host_to_device_copy(source, input)) {
     std::cerr << "run_copy H2D failed src=0x" << std::hex << source << std::dec
               << "\n";
@@ -133,12 +165,12 @@ int main() {
     }
   }
 
-  std::array<uint8_t, kCopySize> input{};
+  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> input{};
   for (size_t i = 0; i < input.size(); ++i) {
     input[i] = static_cast<uint8_t>((i * 13 + 7) & 0xff);
   }
 
-  std::array<uint8_t, kCopySize> roundtrip{};
+  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> roundtrip{};
   if (!run_host_to_device_copy(kDdrAddress + 0x100, input) ||
       !run_device_to_host_copy(kDdrAddress + 0x100, &roundtrip) ||
       roundtrip != input) {
@@ -190,7 +222,7 @@ int main() {
     std::cerr << "non-cache allocation failed\n";
     return 1;
   }
-  std::array<uint8_t, kCopySize> noncache_roundtrip{};
+  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> noncache_roundtrip{};
   const bool noncache_roundtrip_passed =
       run_host_to_device_copy(noncache_address_value, input) &&
       run_device_to_host_copy(noncache_address_value, &noncache_roundtrip) &&
@@ -281,7 +313,7 @@ int main() {
   // A device-to-host copy also proves its data is in host memory once a poll
   // reports it terminal, before the release.
   FsaCompletionToken polled = 0;
-  std::array<uint8_t, kCopySize> polled_output{};
+  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> polled_output{};
   if (submit_copy(kFsaMemoryDomainDevice, kDdrAddress + 0x100,
                   kFsaMemoryDomainHost,
                   reinterpret_cast<uintptr_t>(polled_output.data()),
@@ -308,7 +340,7 @@ int main() {
   // is mapped whole, and device DMA crosses pages the IOMMU maps apart.
   {
     const size_t size = 3 * static_cast<size_t>(sysconf(_SC_PAGESIZE));
-    std::array<std::vector<uint8_t>, 3> inputs;
+    std::array<DmaBuffer, 3> inputs;
     std::array<void *, 3> devices{};
     std::array<FsaCompletionToken, 3> tokens{};
     bool passed = true;
@@ -330,7 +362,7 @@ int main() {
                result == FSA_COMPLETION_RESULT_SUCCESS;
     }
     for (size_t k = 0; k < inputs.size() && passed; ++k) {
-      std::vector<uint8_t> output(size);
+      DmaBuffer output(size);
       passed = submit_memory_copy(kFsaMemoryDomainDevice,
                                   reinterpret_cast<uintptr_t>(devices[k]),
                                   kFsaMemoryDomainHost,
@@ -378,9 +410,9 @@ int main() {
                  kFsaCompletionWaitSuccess &&
              alias_result == FSA_COMPLETION_RESULT_SUCCESS;
 
-    std::array<uint8_t, kCopySize> replaced{};
+    alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> replaced{};
     replaced.fill(0xb2);
-    std::array<uint8_t, kCopySize> output{};
+    alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> output{};
     passed = passed && munmap(at, page) == 0 &&
              mmap(at, page, PROT_READ | PROT_WRITE,
                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == at;
