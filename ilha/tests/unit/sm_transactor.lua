@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local ilha = require("ilha")
+local lv = require("lv")
+local sc = require("sc")
+local simple = require("simple")
+local trace = require("trace")
 local bit = require("bit")
 lv.info("SMTransactor test")
 trace.settings.streaming = true

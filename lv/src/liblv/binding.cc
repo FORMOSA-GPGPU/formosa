@@ -8,6 +8,11 @@
 #include <algorithm>
 #include <iterator>
 
+template void sol::detail::usertype_unique_alloc_destroy<
+    sc_core::sc_clock, std::shared_ptr<sc_core::sc_clock>>(void *);
+template void sol::detail::usertype_unique_alloc_destroy<
+    lv::stats::Sink, std::shared_ptr<lv::stats::Sink>>(void *);
+
 namespace lv::docgen {
 namespace {
 
@@ -21,16 +26,11 @@ void WriteDocComment(std::string &out, const std::string &doc) {
   fmt::format_to(std::back_inserter(out), "---{}\n", doc);
 }
 
-void WriteNamespace(std::string &out, const std::string &scope) {
-  if (scope.empty()) return;
-  fmt::format_to(std::back_inserter(out), "{} = {} or {{}}\n\n", scope, scope);
-}
-
-void WriteNamespaceOnce(std::string &out, std::vector<std::string> &seen,
-                        const std::string &scope) {
+void WriteScopeOnce(std::string &out, std::vector<std::string> &seen,
+                    const std::string &scope) {
   if (scope.empty()) return;
   if (std::find(seen.begin(), seen.end(), scope) != seen.end()) return;
-  WriteNamespace(out, scope);
+  fmt::format_to(std::back_inserter(out), "local {} = {{}}\n\n", scope);
   seen.push_back(scope);
 }
 
@@ -127,15 +127,15 @@ void WriteSchema(std::string &out, const SchemaDoc &schema) {
     }
     out.push_back('\n');
   }
-  fmt::format_to(std::back_inserter(out), "{} = {{}}\n\n", schema.full_name);
+  out.push_back('\n');
 }
 
 void WriteAbstractClass(std::string &out, const std::string &scope,
                         const ClassDoc &class_doc) {
   WriteDocComment(out, class_doc.doc);
-  const auto full_name = FullNameForMember(scope, class_doc.name);
-  fmt::format_to(std::back_inserter(out), "---@class {}\n", full_name);
-  fmt::format_to(std::back_inserter(out), "{} = {{}}\n\n", full_name);
+  // Abstract types describe ports and parameters but have no Lua value.
+  fmt::format_to(std::back_inserter(out), "---@class {}\n\n",
+                 FullNameForMember(scope, class_doc.name));
 }
 
 void WriteEnum(std::string &out, const std::string &scope,
@@ -256,17 +256,17 @@ SchemaDoc &Registry::RegisterSchema(std::type_index cpp_type,
   return schemas_.back();
 }
 
-ModuleDoc &Registry::RegisterModule(std::string scope) {
-  auto it = std::find_if(modules_.begin(), modules_.end(),
-                         [&](const ModuleDoc &module) {
-                           return module.scope == scope;
-                         });
-  if (it != modules_.end()) return *it;
+ScopeDoc &Registry::RegisterScope(std::string scope) {
+  auto it =
+      std::find_if(scopes_.begin(), scopes_.end(), [&](const ScopeDoc &doc) {
+        return doc.scope == scope;
+      });
+  if (it != scopes_.end()) return *it;
 
-  ModuleDoc module;
-  module.scope = std::move(scope);
-  modules_.push_back(std::move(module));
-  return modules_.back();
+  ScopeDoc doc;
+  doc.scope = std::move(scope);
+  scopes_.push_back(std::move(doc));
+  return scopes_.back();
 }
 
 TypeDoc *Registry::FindType(std::type_index cpp_type) {
@@ -314,29 +314,38 @@ Registry &registry() {
   return registry;
 }
 
-std::string GenerateLuaLS() {
+std::string GenerateLuaLS(std::optional<std::string_view> scope) {
+  if (scope && !NativeBindingScopes()[std::string(*scope)].valid()) {
+    throw std::invalid_argument("unknown native binding scope: " +
+                                std::string(*scope));
+  }
+  const auto include = [&](const std::string &name) {
+    return !scope || name == *scope;
+  };
   std::string out;
   out += "---@meta\n\n";
 
   std::vector<std::string> seen_scopes;
-  for (const auto &module : registry().modules()) {
-    WriteNamespaceOnce(out, seen_scopes, module.scope);
-    for (const auto &class_doc : module.classes) {
-      WriteAbstractClass(out, module.scope, class_doc);
+  for (const auto &doc : registry().scopes()) {
+    if (!include(doc.scope)) continue;
+    WriteScopeOnce(out, seen_scopes, doc.scope);
+    for (const auto &class_doc : doc.classes) {
+      WriteAbstractClass(out, doc.scope, class_doc);
     }
-    for (const auto &enum_doc : module.enums) {
-      WriteEnum(out, module.scope, enum_doc);
+    for (const auto &enum_doc : doc.enums) {
+      WriteEnum(out, doc.scope, enum_doc);
     }
-    for (const auto &constant : module.constants) {
-      WriteConstant(out, module.scope, constant);
+    for (const auto &constant : doc.constants) {
+      WriteConstant(out, doc.scope, constant);
     }
-    WriteCallableGroups(out, module.functions, [&](const std::string &name) {
-      return FullName(module.scope, name);
+    WriteCallableGroups(out, doc.functions, [&](const std::string &name) {
+      return FullName(doc.scope, name);
     });
   }
 
   for (const auto &type : registry().types()) {
-    WriteNamespaceOnce(out, seen_scopes, type.scope);
+    if (!include(type.scope)) continue;
+    WriteScopeOnce(out, seen_scopes, type.scope);
 
     WriteDocComment(out, type.doc);
     const auto base = ResolvePrimaryBase(type.bases);
@@ -371,10 +380,15 @@ std::string GenerateLuaLS() {
   std::size_t schema_index = 0;
   while (schema_index < registry().schemas().size()) {
     const auto schema = registry().schemas()[schema_index++];
-    WriteNamespaceOnce(out, seen_scopes, RootScope(schema.full_name));
+    const auto root = RootScope(schema.full_name);
+    if (!include(root)) continue;
+    WriteScopeOnce(out, seen_scopes, root);
     WriteSchema(out, schema);
   }
 
+  if (scope) {
+    fmt::format_to(std::back_inserter(out), "return {}\n", *scope);
+  }
   return out;
 }
 

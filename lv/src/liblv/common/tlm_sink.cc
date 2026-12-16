@@ -2,7 +2,6 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include <liblv/binding.h>
 #include <liblv/common/tlm_sink.h>
 #include <liblv/output.h>
 #include <tlm_core/tlm_2/tlm_2_interfaces/tlm_fw_bw_ifs.h>
@@ -155,8 +154,5 @@ void TlmSink::ResponseMethod() {
     pending_end_responses_.insert(trans);
   }
 }
-
-LV_BINDING(simple, TlmSink)
-    .property("port", &TlmSink::port, lv::doc("Incoming TLM target socket"));
 
 }  // namespace lv

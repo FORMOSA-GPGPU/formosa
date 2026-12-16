@@ -3,14 +3,14 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Register the platform module as a configuration input, not just a hook import.
-includes("platform.lua")
+includes("lua/cp_test/platform.lua")
 
-target("cp.lua", function()
+target("cp_test.lua_package", function()
   set_kind("phony")
-  add_rules("lv.lua", { namespaces = { cp = "." } })
+  add_rules("lv.lua_package", { rootdir = "lua" })
 end)
 
-target("lv", function() add_deps("cp.lua") end)
+target("lv", function() add_deps("cp_test.lua_package") end)
 
 includes(
   "runtime/xmake.lua",

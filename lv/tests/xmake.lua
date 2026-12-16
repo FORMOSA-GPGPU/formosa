@@ -2,10 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
--- Test-only Lua bindings, built into lv like ilha.test-bindings, such as
--- dbg.PassThroughTester.
-target("lv.test-bindings", function()
-  set_kind("object")
+-- SystemC resolves sc_main from each test binary, also in release builds.
+add_cxxflags("-fvisibility=default", { force = true })
+
+target("dbg.native", function()
   add_files(
     "unit/dbg/pass_through_tester.cc",
     "unit/dbg/offset_clock.cc",
@@ -13,7 +13,6 @@ target("lv.test-bindings", function()
     "unit/dbg/transport_probe.cc"
   )
   add_includedirs("$(projectdir)")
-  add_deps("liblv")
 end)
 
 -- Each FastISS case runs unit/cp/fast_iss.lua in its own process. Timing
@@ -39,7 +38,6 @@ fast_iss_cases["compressed"] = { "--compressed" }
 fast_iss_cases["ebreak"] = { "--ebreak" }
 
 target("lv", function()
-  add_deps("lv.test-bindings")
   add_tests("docgen", {
     runargs = { "--docgen" },
     pass_outputs = ".*%-%-%-@meta.*",
@@ -98,6 +96,7 @@ end)
 target("lv-statistics-test", function()
   set_kind("binary")
   add_files("unit/statistics.cc")
+  add_deps("lv.lua_package", { inherit = false })
   add_deps("liblv")
   add_tests("test", { run_timeout = 30000 })
 end)
@@ -111,7 +110,8 @@ end)
 
 target("lv-trace-test", function()
   set_kind("binary")
-  add_files("unit/trace_test.cc", "../src/lv/bindings/stats/sampler.cc")
+  add_files("unit/trace_test.cc")
+  add_deps("lv.lua_package", { inherit = false })
   add_deps("liblv")
   add_tests("test", { run_timeout = 30000 })
   add_tests("coarse", { runargs = { "coarse" }, run_timeout = 30000 })
@@ -119,12 +119,8 @@ end)
 
 target("lv-stats-sampler-test", function()
   set_kind("binary")
-  add_files(
-    "unit/stats_sampler.cc",
-    "unit/stats_json_lines_sink.cc",
-    "../src/lv/bindings/stats/sampler.cc",
-    "../src/lv/bindings/stats/json_lines_sink.cc"
-  )
+  add_files("unit/stats_sampler.cc", "unit/stats_json_lines_sink.cc")
+  add_deps("lv.lua_package", { inherit = false })
   add_deps("liblv")
   for _, scenario in ipairs({ "boundaries", "stop", "finite", "allocations", "jsonl_allocations" }) do
     add_tests(scenario, { runargs = { scenario }, run_timeout = 30000 })

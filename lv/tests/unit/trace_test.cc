@@ -41,6 +41,7 @@ void Check(bool condition, const std::string &message) {
 // test advances simulated time between steps.
 const std::vector<const char *> kSteps = {
     R"(
+      local trace = require("trace")
       track = trace.Track("events", false)
       trace.event_begin(track, "test", "plain")
 
@@ -54,6 +55,7 @@ const std::vector<const char *> kSteps = {
       joined = trace.Track("joined", false, "Cpp")
     )",
     R"(
+      local trace = require("trace")
       trace.event_end(track)
       trace.event_begin(track, "test", "with_args", {
         { "ratio", 0.5 }, { "count", 3 }, { "skipped", nil }, { "label", "cmd" },
@@ -61,6 +63,7 @@ const std::vector<const char *> kSteps = {
       })
     )",
     R"(
+      local trace = require("trace")
       trace.event_end(track)
       trace.event_instant(track, "test", "instant", { { "addr", 0x1000 } })
 
@@ -108,9 +111,8 @@ void RunScenario(const std::string &prefix) {
   auto &lua = lv::Runtime();
   lua["output_prefix"] = prefix;
   // Before the first track, which starts tracing.
-  lua.safe_script("trace.settings.output_prefix = output_prefix");
-  // The C++ macros share the Lua bindings' writer. Referring to them also
-  // links trace.cc, and with it the Lua `trace` module, out of liblv.
+  lua.safe_script("require('trace').settings.output_prefix = output_prefix");
+  // The C++ macros share the Lua bindings' writer.
   const auto cpp = lv::trace::CreateSubTrackWithName("Cpp", "cpp", false);
   LV_TRACE_INSTANT(cpp, "test", "cpp_instant",
                    LV_TRACE_ARG("addr", uint64_t{0x1000}),
@@ -135,6 +137,8 @@ void RunScenario(const std::string &prefix) {
   lua["root"] = root;
   lua["clock"] = &clock;
   lua.safe_script(R"(
+    local trace = require("trace")
+    local stats = require("stats")
     root:add_real_formula("twice", "Events counted twice", root:get("tail") * 2)
     observing = stats.Sampler(root, clock, {period_cycles = 1, select = {"**"}, exclude = {"sampled*", "tail", "tree.**"}})
     observing:add_sink(observer)
@@ -175,13 +179,15 @@ void RunScenario(const std::string &prefix) {
 void RunCoarse(const std::string &prefix) {
   auto &lua = lv::Runtime();
   lua["output_prefix"] = prefix;
-  lua.safe_script("trace.settings.output_prefix = output_prefix");
+  lua.safe_script("require('trace').settings.output_prefix = output_prefix");
   sc_clock clock("clock", sc_time(20, SC_NS));
   lv::stats::Group root("coarse");
   lv::stats::Metric count(&root, "count", "");
   lua["root"] = root;
   lua["clock"] = &clock;
   lua.safe_script(R"(
+    local trace = require("trace")
+    local stats = require("stats")
     coarse = stats.Sampler(root, clock, {period_cycles = 1, select = {"missing*", "count"}})
     coarse:add_sink(trace.CounterSink())
     coarse:start()

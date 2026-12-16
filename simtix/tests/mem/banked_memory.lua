@@ -2,16 +2,22 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local simple = require("simple")
+
 -- The memory's statistics total its banks' statistics. The banks see
 -- unequal traffic, so a total that misses a bank differs.
-
-local BankedMemory = require("simtix.banked_memory")
 
 local LINE = 64
 local period = sc.time(1, sc.time_unit.NS)
 
+-- Queue the write before importing simtix. The payload must already have
+-- room for the TLM extension that AtomicMemory looks up on every request.
 local initiator = simple.Initiator("initiator")
-local memory = BankedMemory("memory", {
+initiator:add_payload({ addr = 0, data = { 1, 2, 3, 4 } })
+
+local simtix = require("simtix")
+local memory = simtix.BankedMemory("memory", {
   size = 4096,
   num_banks = 2,
   num_froms = 1,
@@ -23,21 +29,24 @@ local clock = sc.clock("clock", period)
 initiator.clock = clock
 memory.clock = clock
 
-local function access(payload, label)
-  local target = initiator:completed_count() + 1
-  initiator:add_payload(payload)
+local function wait_for_completion(target, label)
   for _ = 1, 1024 do
-    if initiator:completed_count() >= target then return end
     sc.start(period)
+    if initiator:completed_count() == target then return end
   end
   error(label .. " did not complete")
 end
 
 -- Bank 0 takes two writes and a read, bank 1 one read.
-access({ addr = 0, data = { 1, 2, 3, 4 } }, "bank 0 write")
-access({ addr = 2 * LINE, data = { 5, 6, 7, 8 } }, "bank 0 write")
-access({ addr = 0, size = 4 }, "bank 0 read")
-access({ addr = LINE, size = 4 }, "bank 1 read")
+wait_for_completion(1, "queued bank 0 write")
+initiator:add_payload({ addr = 2 * LINE, data = { 5, 6, 7, 8 } })
+wait_for_completion(2, "bank 0 write")
+initiator:add_payload({ addr = 0, size = 4 })
+wait_for_completion(3, "bank 0 read")
+local data = assert(initiator:get_read_data())
+assert(table.concat(data, ",") == "1,2,3,4", "queued write did not reach bank 0")
+initiator:add_payload({ addr = LINE, size = 4 })
+wait_for_completion(4, "bank 1 read")
 
 local function metric(toml, path)
   local section = path:gsub("([^%w])", "%%%1")

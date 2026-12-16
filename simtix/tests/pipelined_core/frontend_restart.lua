@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local simple = require("simple")
+local simtix = require("simtix")
+
 -- A warp stopped during its first fetch loses that fetch. Restarting it at
 -- the same PC, as the next work-group does, must fetch that PC again.
 local bit = require("bit")

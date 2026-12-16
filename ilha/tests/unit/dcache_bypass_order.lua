@@ -2,9 +2,13 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
+local simtix = require("simtix")
+
 local Config = require("ilha.config")
 local addr = require("ilha.addr_map")
-local BankedCache = require("simtix.banked_cache")
 
 local function copy(value)
   if type(value) ~= "table" then return value end
@@ -51,7 +55,7 @@ local clock = sc.clock("clock", period)
 -- caches them all.
 local function build(label)
   local initiator = simple.OutstandingInitiator(label .. "_initiator")
-  -- Complete the copied L1 D parameters as simtix/lua/pipelined_sm.lua does.
+  -- Complete the copied L1 D parameters as simtix/lua/simtix/pipelined_sm.lua does.
   -- Bank and source counts keep the BankedCache defaults; a line still maps
   -- to one bank.
   local dcache = copy(Config.sm.param.dcache)
@@ -60,7 +64,7 @@ local function build(label)
   dcache.block_size_bytes = dcache.block_size_bytes or Config.system.cache_block_size
   dcache.non_cacheable_regions = copy(Config.system:effective_non_cacheable_regions())
   dcache.controller_pftrace = false
-  local l1 = BankedCache(label .. "_l1", dcache)
+  local l1 = simtix.BankedCache(label .. "_l1", dcache)
   local mmio = simple.Initiator(label .. "_mmio")
   mmio.target = l1.mmio_port
   local mux = simple.Mux(label .. "_mux", { fifo_size = 32 })

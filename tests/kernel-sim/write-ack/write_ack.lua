@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local lv = require("lv")
+local sc = require("sc")
+
 -- A work-group's stores go to two D-cache banks while L2 answers slowly. The
 -- host must see the work-group complete only after L2 has answered both, so
 -- every bank must report its write acks to the core. The two work-groups

@@ -2,6 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local simple = require("simple")
+
 local initiator = simple.Initiator("initiator")
 local target = simple.DummyTarget("target", { verbose = true })
 local clock = sc.clock("clock", sc.time(1, sc.time_unit.NS))

@@ -25,7 +25,7 @@ Consult [lunaverse-modules.md](lunaverse-modules.md) for the decision tree, plac
    - *Criterion*: Source belongs to the owning Xmake target or Lua namespace.
 
 4. **Verify Definition of Done**
-   - Build owning target to compile and regenerate `.cache/lv_meta/lv_api.lua`.
+   - Run `xmake build lv-docgen` to regenerate `.cache/lv_meta/<scope>/native.lua`.
    - Prove constructible from Lua via an existing path; commit a new test only when no existing path constructs this module.
    - Verify every item on the Definition of Done checklist in `lunaverse-modules.md`.
    - When the integration edits an API-producing declaration, apply the interface-sensitive branch of the [Lua API compatibility gate](../references/lua-api-compatibility.md).

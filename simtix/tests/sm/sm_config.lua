@@ -1,6 +1,8 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
+local simtix = require("simtix")
+
 local cases = {
   default = { params = { core = {} }, count = 2 },
   core = { params = { core = { num_subcores = 1 } }, count = 1 },
@@ -18,7 +20,7 @@ local original = params.core.num_subcores
 local config = require("ilha.config")
 if case.num_sm then config:override({ system = { num_sm = case.num_sm } }) end
 local function build()
-  return require("simtix.pipelined_sm")("sm", {
+  return simtix.PipelinedSM("sm", {
     id = 0,
     config = config.system,
     address_map = require("ilha.addr_map"),

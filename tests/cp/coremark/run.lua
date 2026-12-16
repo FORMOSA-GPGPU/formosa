@@ -17,15 +17,15 @@ parser
   end)
   :default("50000000")
 local args = parser:parse({ ... })
-local System = require("cp.system")
-local ok, Core = pcall(require, args.core)
+local System = require("cp_test.system")
+local ok, Core = pcall(System.load_core, args.core)
 if not ok then return parser:error(Core) end
 local arch = Core.isa:match("^(rv32im)") or Core.isa:match("^(rv64im)")
 if not arch then return parser:error("CoreMark requires RV32IM or RV64IM") end
 local suffix = args.profile == "validation" and "-validation" or ""
 local elf = args.elf or require("lv.util").runfile("tests/cp/coremark/" .. arch .. suffix .. ".elf")
 local system = System("test", args.core)
-local result = system:run(elf, require("cp.benchmark.check").checker(system), {
+local result = system:run(elf, require("cp_test.benchmark.check").checker(system), {
   max_cycles = args.max_cycles,
   chunk_cycles = 1,
 })

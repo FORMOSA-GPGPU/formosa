@@ -8,8 +8,8 @@ operations for devices exposed by lv bindings:
 
 ```
 lv/device/
-  include/lv/mmio/<binding-namespace>/<component>.h
-  include/lv/drivers/<binding-namespace>/<component>.h
+  include/lv/mmio/<binding-scope>/<component>.h
+  include/lv/drivers/<binding-scope>/<component>.h
 ```
 
 The outer directory names the whole device interface package. `lv/mmio/...`

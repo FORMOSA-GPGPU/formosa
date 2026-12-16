@@ -1,7 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
-local riscv_test = require("cp.riscv-test.check")
+local riscv_test = require("cp_test.riscv-test.check")
 
 local function checker(manifest, expected_error)
   local path = os.tmpname()
@@ -49,4 +49,4 @@ checker("add\nadd\n", "duplicate RISC-V test manifest entry: add")
 check(results)
 check(results .. "RISC-V test done")
 check("")
-print("cp.riscv-test.check: manifest and output validation checks passed")
+print("cp_test.riscv-test.check: manifest and output validation checks passed")

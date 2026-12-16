@@ -2,6 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local simple = require("simple")
+
 -- Check payload addresses near 2^31 and 2^32 through both initiators.
 -- Also check that simple.Initiator matches the poll value 0x80000001.
 -- Truncated addresses match no XBar window.

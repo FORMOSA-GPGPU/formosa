@@ -21,15 +21,17 @@ build-os/bin/lv tests/baremetal-freertos/freertos_demo/run.lua --core simtix.sca
 build-os/bin/lv tests/baremetal-freertos/freertos_demo/run.lua --core cp.command_processor
 ```
 
-Each example has its own directory with sources, `run.lua`, `xmake.lua`, and result
-checks. Both require RV64IM; FreeRTOS also requires machine timer interrupts.
+Each example has its own directory with sources, `run.lua`, and `xmake.lua`.
+The [runner](lua/baremetal-freertos/runner.lua) and [FreeRTOS checker](lua/baremetal-freertos/freertos_demo/check.lua)
+are part of the `baremetal-freertos` Lua package. Both examples require RV64IM.
+FreeRTOS also requires machine timer interrupts.
 The [CPU build helper](../cp/build.lua) registers each example for compatible
 cores. Xmake stages the generated ELFs in lv runfiles, where the scripts find
 them automatically. Use `--elf` for another ELF and `--max-cycles` to set the
 execution cycle limit.
 
 The examples use the [CPU test harness](../cp/README.md). This suite's
-[platform](platform.lua) maps RAM at `0x80000000`, UART at `0x10000000`, and the
+[platform](lua/baremetal-freertos/platform.lua) maps RAM at `0x80000000`, UART at `0x10000000`, and the
 standard CLINT at `0x02000000`. The layout matches the linker script, UART writer,
 and RISC-V port headers. Clock frequency is 100 MHz; FreeRTOS ticks at 1 kHz.
 

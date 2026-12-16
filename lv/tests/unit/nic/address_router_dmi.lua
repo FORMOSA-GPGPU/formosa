@@ -1,6 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+
 -- Compose the same generic endpoints used by the memory and CPU tests.
 -- Exercise nested translation, clipped pointers and reverse invalidation
 -- through the public Router/XBar bindings, with two masters sharing a grant.

@@ -164,6 +164,11 @@ local config = {
     ["lv.bindings.build"] = {
       paths = {
         "lv/xmake.lua",
+        "lv/lv_docgen.lua.in",
+        "lv/lv_preload.lua.in",
+        "lv/src/lv/bindings/docgen.cc",
+        "lv/src/lv/bindings/exit_hook.cc",
+        "lv/src/lv/bindings/trace/**",
       },
       depends = { "lv.build" },
     },
@@ -175,8 +180,7 @@ local config = {
     },
     ["lv.lua"] = {
       paths = {
-        "lv/lua/sc_module.lua",
-        "lv/lua/util.lua",
+        "lv/lua/**",
       },
       depends = { "lv.liblv" },
     },
@@ -220,7 +224,7 @@ local config = {
     ["simtix.common"] = {
       paths = {
         "simtix/xmake.lua",
-        "simtix/library/simtix.lua",
+        "simtix/lua/simtix/init.lua",
         "simtix/src/konata/**",
         "simtix/src/tlm_extensions/**",
       },
@@ -259,7 +263,7 @@ local config = {
       depends = { "simtix.common" },
     },
     ["simtix.atomic_sm"] = {
-      paths = { "simtix/lua/atomic_sm.lua" },
+      paths = { "simtix/lua/simtix/atomic_sm.lua" },
       depends = {
         "simtix.atomic_core",
         "simtix.cache",
@@ -271,15 +275,15 @@ local config = {
       },
     },
     ["simtix.bank_totals"] = {
-      paths = { "simtix/lua/bank_totals.lua" },
+      paths = { "simtix/lua/simtix/bank_totals.lua" },
       depends = { "lv.lua" },
     },
     ["simtix.banked_memory"] = {
-      paths = { "simtix/lua/banked_memory.lua" },
+      paths = { "simtix/lua/simtix/banked_memory.lua" },
       depends = { "simtix.mem", "simtix.bank_totals", "lv.lua", "lv.bindings.nic" },
     },
     ["simtix.banked_cache"] = {
-      paths = { "simtix/lua/banked_cache.lua" },
+      paths = { "simtix/lua/simtix/banked_cache.lua" },
       depends = {
         "simtix.cache",
         "simtix.bank_totals",
@@ -290,7 +294,7 @@ local config = {
       },
     },
     ["simtix.pipelined_sm"] = {
-      paths = { "simtix/lua/pipelined_sm.lua" },
+      paths = { "simtix/lua/simtix/pipelined_sm.lua" },
       depends = {
         "simtix.pipelined_core",
         "simtix.banked_cache",
@@ -336,11 +340,12 @@ local config = {
       paths = {
         "tests/cp/xmake.lua",
         "tests/cp/build.lua",
-        "tests/cp/system.lua",
-        "tests/cp/cores.lua",
-        "tests/cp/platform.lua",
-        "tests/cp/memory_policy.lua",
+        "tests/cp/lua/cp_test/system.lua",
+        "tests/cp/lua/cp_test/platform.lua",
+        "tests/cp/lua/cp_test/memory_policy.lua",
         "tests/cp/README.md",
+        "tests/cp/lua/cp_test/benchmark/check.lua",
+        "tests/cp/lua/cp_test/riscv-test/check.lua",
         "tests/cp/runtime_test.lua",
         "tests/cp/runtime/**",
         "tests/cp/riscv-test/**",
@@ -376,17 +381,17 @@ local config = {
     },
     ["tests.simtix.scalar_core"] = {
       paths = {
-        "tests/cp/cores/simtix/scalar_core.lua",
+        "tests/cp/lua/cp_test/cores/simtix/scalar_core.lua",
       },
       depends = { "tests.cp.common" },
     },
     ["tests.cp.fast_iss"] = {
-      paths = { "tests/cp/cores/cp/fast_iss.lua" },
+      paths = { "tests/cp/lua/cp_test/cores/cp/fast_iss.lua" },
       depends = { "tests.cp.common", "lv.bindings.cp" },
     },
     ["tests.cp.command_processor"] = {
       paths = {
-        "tests/cp/cores/cp/command_processor.lua",
+        "tests/cp/lua/cp_test/cores/cp/command_processor.lua",
       },
       depends = { "tests.cp.common", "lv.bindings.cp" },
     },

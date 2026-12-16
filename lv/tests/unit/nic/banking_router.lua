@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
+
 local LINE = 64
 local NUM_BANKS = 4
 local ADDRS = { 0x00, 0x40, 0x80, 0xC0 }

@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local lv = require("lv")
+local sc = require("sc")
+local simple = require("simple")
+local simtix = require("simtix")
+
 local bit = require("bit")
 local argparse = require("argparse")
 

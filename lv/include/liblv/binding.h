@@ -9,7 +9,6 @@
 #include <liblv/schema.h>
 #include <systemc.h>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -27,6 +26,18 @@
 #include <utility>
 #include <vector>
 
+namespace lv::stats {
+class Sink;
+}
+
+// sol2 checks shared userdata by comparing the address of its destructor.
+// Give the types passed between native scopes a single identity in liblv,
+// including when a module uses hidden visibility or LTO.
+extern template void sol::detail::usertype_unique_alloc_destroy<
+    sc_core::sc_clock, std::shared_ptr<sc_core::sc_clock>>(void *);
+extern template void sol::detail::usertype_unique_alloc_destroy<
+    lv::stats::Sink, std::shared_ptr<lv::stats::Sink>>(void *);
+
 // Sol's protect wrapper enables argument checks, but does not forward the
 // property trait. Preserve property dispatch when protecting both accessors.
 namespace sol {
@@ -39,23 +50,10 @@ namespace lv {
 
 sol::state &Runtime();
 
-class BindingLoadStats {
- public:
-  BindingLoadStats() = delete;
-  BindingLoadStats(const BindingLoadStats &) = delete;
-  BindingLoadStats &operator=(const BindingLoadStats &) = delete;
-
-  static std::uint32_t num_modules() { return num_modules_; }
-  static double load_time_us() { return load_time_us_; }
-  static void RecordLoadTime(double load_time_us) {
-    load_time_us_ += load_time_us;
-    num_modules_++;
-  }
-
- private:
-  inline static std::uint32_t num_modules_ = 0;
-  inline static double load_time_us_ = 0;
-};
+// Each loadable module has a private scope table in the host VM.
+inline sol::table NativeBindingScopes() {
+  return Runtime().registry()["lv.native.scopes"].get_or_create<sol::table>();
+}
 
 template <typename T>
 struct lua_type_alias {
@@ -159,7 +157,7 @@ struct TypeDoc {
   std::vector<PropertyDoc> properties;
 };
 
-struct ModuleDoc {
+struct ScopeDoc {
   std::string scope;
   std::vector<ClassDoc> classes;
   std::vector<CallableDoc> functions;
@@ -176,14 +174,14 @@ class Registry {
                         std::string lua_name, std::string cpp_name = {});
   SchemaDoc &RegisterSchema(std::type_index cpp_type, std::string full_name,
                             std::vector<SchemaFieldDoc> fields);
-  ModuleDoc &RegisterModule(std::string scope);
+  ScopeDoc &RegisterScope(std::string scope);
   TypeDoc *FindType(std::type_index cpp_type);
   const TypeDoc *FindType(std::type_index cpp_type) const;
   std::string FindTypeName(std::type_index cpp_type) const;
   std::string FindTypeName(std::string_view cpp_name) const;
   std::string FindSchemaName(std::type_index cpp_type) const;
   const std::vector<TypeDoc> &types() const { return types_; }
-  const std::vector<ModuleDoc> &modules() const { return modules_; }
+  const std::vector<ScopeDoc> &scopes() const { return scopes_; }
   const std::vector<SchemaDoc> &schemas() const { return schemas_; }
 
  private:
@@ -194,13 +192,13 @@ class Registry {
   };
 
   std::vector<TypeDoc> types_;
-  std::vector<ModuleDoc> modules_;
+  std::vector<ScopeDoc> scopes_;
   std::vector<SchemaDoc> schemas_;
   std::vector<TypeName> type_names_;
 };
 
 Registry &registry();
-std::string GenerateLuaLS();
+std::string GenerateLuaLS(std::optional<std::string_view> scope = std::nullopt);
 
 }  // namespace docgen
 
@@ -1051,11 +1049,10 @@ class BindingBuilder {
   BindingBuilder(const char *scope_name, const char *lua_name,
                  const char *cpp_name = "")
       : state_(std::make_shared<State>()) {
-    state_->load_start = std::chrono::high_resolution_clock::now();
     state_->scope_name = scope_name;
     state_->lua_name = lua_name;
     state_->scope =
-        Runtime()[state_->scope_name].template get_or_create<sol::table>();
+        NativeBindingScopes()[scope_name].get_or_create<sol::table>();
     if constexpr (sizeof...(Bases) == 0) {
       state_->usertype = state_->scope.template new_usertype<Class>(
           state_->lua_name, sol::no_constructor);
@@ -1070,15 +1067,6 @@ class BindingBuilder {
     if constexpr (sizeof...(Bases) > 0) {
       state_->doc->bases = {binding_detail::LuaTypeRef<Bases>()...};
     }
-  }
-
-  ~BindingBuilder() {
-    if (!state_ || state_->load_recorded) return;
-    state_->load_recorded = true;
-    const auto end = std::chrono::high_resolution_clock::now();
-    const auto duration = std::chrono::duration_cast<std::chrono::microseconds>(
-        end - state_->load_start);
-    BindingLoadStats::RecordLoadTime(duration.count());
   }
 
   template <typename... Args, typename... Meta>
@@ -1256,35 +1244,23 @@ class BindingBuilder {
     docgen::TypeDoc *doc = nullptr;
     std::vector<ConstructorInvoker> constructor_invokers;
     std::unordered_map<std::string, std::vector<MethodInvoker>> method_invokers;
-    std::chrono::high_resolution_clock::time_point load_start;
-    bool load_recorded = false;
   };
 
   std::shared_ptr<State> state_;
 };
 
-class ModuleBuilder {
+class ScopeBuilder {
  public:
-  explicit ModuleBuilder(const char *scope_name)
+  explicit ScopeBuilder(const char *scope_name)
       : state_(std::make_shared<State>()) {
-    state_->load_start = std::chrono::high_resolution_clock::now();
     state_->scope_name = scope_name;
     state_->scope =
-        Runtime()[state_->scope_name].template get_or_create<sol::table>();
-    state_->doc = &docgen::registry().RegisterModule(state_->scope_name);
-  }
-
-  ~ModuleBuilder() {
-    if (!state_ || state_->load_recorded) return;
-    state_->load_recorded = true;
-    const auto end = std::chrono::high_resolution_clock::now();
-    const auto duration = std::chrono::duration_cast<std::chrono::microseconds>(
-        end - state_->load_start);
-    BindingLoadStats::RecordLoadTime(duration.count());
+        NativeBindingScopes()[scope_name].get_or_create<sol::table>();
+    state_->doc = &docgen::registry().RegisterScope(state_->scope_name);
   }
 
   template <typename Func>
-  ModuleBuilder &init(Func &&func) {
+  ScopeBuilder &init(Func &&func) {
     if constexpr (std::is_invocable_v<Func, sol::table>) {
       std::invoke(std::forward<Func>(func), state_->scope);
     } else {
@@ -1294,7 +1270,7 @@ class ModuleBuilder {
   }
 
   template <typename... Meta>
-  ModuleBuilder &abstract_class(const char *name, Meta &&...meta) {
+  ScopeBuilder &abstract_class(const char *name, Meta &&...meta) {
     const auto metadata =
         binding_detail::ParseMetadata(std::forward<Meta>(meta)...);
 
@@ -1312,7 +1288,7 @@ class ModuleBuilder {
   }
 
   template <typename Func, typename... Meta>
-  ModuleBuilder &function(const char *name, Func &&func, Meta &&...meta) {
+  ScopeBuilder &function(const char *name, Func &&func, Meta &&...meta) {
     using Traits = binding_detail::function_traits<std::decay_t<Func>>;
     const auto metadata =
         binding_detail::ParseMetadata(std::forward<Meta>(meta)...);
@@ -1335,13 +1311,13 @@ class ModuleBuilder {
   }
 
   template <typename Value, typename... Meta>
-  ModuleBuilder &constant(const char *name, Value &&value, Meta &&...meta) {
+  ScopeBuilder &constant(const char *name, Value &&value, Meta &&...meta) {
     return this->value(name, std::forward<Value>(value),
                        std::forward<Meta>(meta)...);
   }
 
   template <typename Value, typename... Meta>
-  ModuleBuilder &value(const char *name, Value &&value, Meta &&...meta) {
+  ScopeBuilder &value(const char *name, Value &&value, Meta &&...meta) {
     state_->scope.set(name, std::forward<Value>(value));
 
     const auto metadata =
@@ -1357,7 +1333,7 @@ class ModuleBuilder {
   }
 
   template <typename... Values>
-  ModuleBuilder &enumeration(const char *name, Values &&...values) {
+  ScopeBuilder &enumeration(const char *name, Values &&...values) {
     state_->scope.new_enum(name, std::forward<Values>(values)...);
 
     docgen::EnumDoc doc;
@@ -1368,7 +1344,7 @@ class ModuleBuilder {
   }
 
   template <typename Enum, typename... Values>
-  ModuleBuilder &enumeration(const char *name, Values &&...values) {
+  ScopeBuilder &enumeration(const char *name, Values &&...values) {
     state_->scope.new_enum(name, std::forward<Values>(values)...);
     docgen::registry().RegisterTypeName(std::type_index(typeid(Enum)),
                                         state_->scope_name, name);
@@ -1414,11 +1390,9 @@ class ModuleBuilder {
   struct State {
     std::string scope_name;
     sol::table scope;
-    docgen::ModuleDoc *doc = nullptr;
+    docgen::ScopeDoc *doc = nullptr;
     std::unordered_map<std::string, std::vector<FunctionInvoker>>
         function_invokers;
-    std::chrono::high_resolution_clock::time_point load_start;
-    bool load_recorded = false;
   };
 
   std::shared_ptr<State> state_;
@@ -1453,9 +1427,9 @@ class ModuleBuilder {
       ::lv::BindingBuilder<ClassName, __VA_ARGS__>(#scope_name, LuaName,    \
                                                    #ClassName)
 
-#define LV_MODULE(scope_name)                             \
-  LV_KEEP_SYMBOL static auto LV_UNIQUE_NAME(lv_module_) = \
-      ::lv::ModuleBuilder(#scope_name)
+#define LV_SCOPE(scope_name)                             \
+  LV_KEEP_SYMBOL static auto LV_UNIQUE_NAME(lv_scope_) = \
+      ::lv::ScopeBuilder(#scope_name)
 
 #define LV_DECLARE_LUA_TYPE_ALIAS(CppType, LuaFullName) \
   namespace lv {                                        \

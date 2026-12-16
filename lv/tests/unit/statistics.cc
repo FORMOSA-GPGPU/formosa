@@ -189,6 +189,7 @@ void check_descriptions() {
 
 void check_scalar_lookup() {
   auto &lua = lv::Runtime();
+  lua.safe_script("require('stats')");
   {
     Group group("source");
     Array lanes(&group, "lanes", "Per-lane counters", 2);

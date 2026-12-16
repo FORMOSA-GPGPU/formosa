@@ -57,7 +57,7 @@ for _, xlen in ipairs({ 32, 64 }) do
     add_configfiles("linker.ld.in", { pattern = "@([%w_]+)@" })
     on_load(function(target)
       target:set("configdir", target:autogendir())
-      local platform = import("tests.cp.platform", { rootdir = os.projectdir() })()
+      local platform = import("tests.cp.lua.cp_test.platform", { rootdir = os.projectdir() })()
       for field, value in pairs(platform) do
         target:set("configvar", "IMAGE_" .. field:upper(), string.format("%d", value))
       end

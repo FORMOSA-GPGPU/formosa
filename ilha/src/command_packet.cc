@@ -91,7 +91,7 @@ LV_BINDING(ilha, CommandPacketAbi)
 
 }  // namespace
 
-LV_MODULE(ilha).value(
+LV_SCOPE(ilha).value(
     "command_packet_abi", CommandPacketAbi{},
     lv::doc("Read-only Host ABI from hal/src/hal/command_packet.h for Lua "
             "decoders: { "

@@ -77,8 +77,8 @@ std::shared_ptr<DRAMSys::DRAMSys> make_dramsys(
 }
 }  // namespace
 
-LV_MODULE(dramsys).constant("RESOURCE_DIR", resource_directory(),
-                            lv::doc("DRAMSys resource directory"));
+LV_SCOPE(dramsys).constant("RESOURCE_DIR", resource_directory(),
+                           lv::doc("DRAMSys resource directory"));
 
 LV_BINDING_WITH_NAME(dramsys, DRAMSys::DRAMSys, "DRAMSys")
     .constructor(

@@ -2,7 +2,6 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-#include <liblv/binding.h>
 #include <liblv/common/tlm_source.h>
 #include <tlm_core/tlm_2/tlm_2_interfaces/tlm_fw_bw_ifs.h>
 #include <tlm_core/tlm_2/tlm_generic_payload/tlm_gp.h>
@@ -162,9 +161,5 @@ bool TlmSource::TryProcessResponse(tlm::tlm_generic_payload *trans) {
   }
   return false;
 }
-
-LV_BINDING(simple, TlmSource)
-    .property("target", &TlmSource::target, &TlmSource::set_target,
-              lv::doc("Outgoing memory target"));
 
 }  // namespace lv

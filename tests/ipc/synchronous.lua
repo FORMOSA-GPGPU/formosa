@@ -1,6 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
+local ipc = require("ipc")
+local sc = require("sc")
+local simple = require("simple")
+
 local args = { ... }
 local U = require("posix.unistd")
 local socket = os.tmpname()

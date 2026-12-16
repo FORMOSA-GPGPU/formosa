@@ -2,6 +2,8 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+
 local t0 = sc.ZERO_TIME
 
 for _ = 1, 100 do

@@ -1,14 +1,17 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
-local System = require("cp.system")
+local dbg = require("dbg")
+local sc = require("sc")
 local elf = { entry = 0x80000000 }
-workload = {
+package.loaded.workload = {
   ELF = function(path)
     assert(path == "test.elf")
     return elf
   end,
 }
+
+local System = require("cp_test.system")
 
 local function new_system(load_success)
   local system = { cycles = 0, steps = 0, closes = 0 }
@@ -100,7 +103,7 @@ local without_reset_booted = false
 System.boot({
   _period = period,
   _reset_n = reset_n,
-  _reset_cycles = require("cp.platform").reset_cycles,
+  _reset_cycles = require("cp_test.platform").reset_cycles,
   step = System.step,
   core = {
     has_reset = false,
@@ -116,7 +119,7 @@ assert(sc.time_stamp() == start, "boot advanced a core without reset support")
 System.boot({
   _period = period,
   _reset_n = reset_n,
-  _reset_cycles = require("cp.platform").reset_cycles,
+  _reset_cycles = require("cp_test.platform").reset_cycles,
   step = System.step,
   core = {
     has_reset = true,
@@ -126,8 +129,8 @@ System.boot({
     end,
   },
 }, 0x10000)
-assert(sc.time_stamp() - start == period * require("cp.platform").reset_cycles)
-assert(reset_edges == require("cp.platform").reset_cycles, "incorrect reset pulse length")
+assert(sc.time_stamp() - start == period * require("cp_test.platform").reset_cycles)
+assert(reset_edges == require("cp_test.platform").reset_cycles, "incorrect reset pulse length")
 sc.start(sc.time(0, sc.time_unit.NS))
 assert(reset_n:read(), "reset was not released after boot")
 print("cp.harness: execution, cycle budget, results, cleanup and reset checks passed")

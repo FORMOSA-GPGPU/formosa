@@ -11,7 +11,7 @@ rule("ilha.platform-data", function()
   on_build(function(target)
     import("core.project.depend")
     local fixture = target:extraconf("rules", "ilha.platform-data", "fixture")
-    local inputs = { path.join(os.projectdir(), "ilha/lua/addr_map.lua") }
+    local inputs = { path.join(os.projectdir(), "ilha/lua/ilha/addr_map.lua") }
     if fixture then
       table.insert(inputs, path.join(os.projectdir(), fixture:gsub("%.", "/") .. ".lua"))
     end

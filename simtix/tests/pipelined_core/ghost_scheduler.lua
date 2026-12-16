@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local lv = require("lv")
+local sc = require("sc")
+local simtix = require("simtix")
+
 local bit = require("bit")
 
 local NUM_WARPS = 4

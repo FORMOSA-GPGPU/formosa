@@ -2,15 +2,22 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
-target("simtix-decode-test", function()
+-- Export sc_main to SystemC and use the native code from the fat objects.
+local function test_binary()
   set_kind("binary")
+  add_cxxflags("-fvisibility=default", { force = true })
+  if is_plat("linux") then add_ldflags("-fno-lto") end
+end
+
+target("simtix-decode-test", function()
+  test_binary()
   add_files("decode/decode_test.cc")
   add_deps("simtix", "catch2")
   add_tests("test", { run_timeout = 30000 })
 end)
 
 target("simtix-fetch-entry-test", function()
-  set_kind("binary")
+  test_binary()
   add_files("fetch_entry_test.cc")
   add_deps("simtix", "catch2")
   for _, core in ipairs({ "pipelined", "scalar" }) do
@@ -19,7 +26,7 @@ target("simtix-fetch-entry-test", function()
 end)
 
 target("simtix-pipelined-abort-test", function()
-  set_kind("binary")
+  test_binary()
   add_files("pipelined_core/abort_test.cc")
   add_deps("simtix")
   add_tests("normal", { run_timeout = 10000 })
@@ -228,7 +235,7 @@ for _, name in ipairs({
   "cache_module_watchdog",
 }) do
   target("simtix-cache-" .. name, function()
-    set_kind("binary")
+    test_binary()
     add_files("cache/" .. name .. "_test.cc")
     add_deps("simtix")
     if not name:find("module", 1, true) then add_deps("catch2") end

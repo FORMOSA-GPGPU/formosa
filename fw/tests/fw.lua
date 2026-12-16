@@ -2,6 +2,13 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local cp = require("cp")
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
+local workload = require("workload")
+
 -- Fixed-aperture CP-private map (ilha.addr_map / formosa_addr_map.h):
 --
 --   0x0000_0000  CP_ROM

@@ -11,7 +11,7 @@
 // the same Quill seam as C++ sim output (same sink, same async queue, ordered).
 // Each function takes a plain string -- Lua handles its own formatting:
 //   lv.info(string.format("loaded %d tiles", n))
-LV_MODULE(lv)
+LV_SCOPE(lv)
     .function(
         "trace",
         [](std::string_view msg) {

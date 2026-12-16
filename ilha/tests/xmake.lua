@@ -2,14 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
-target("ilha.test-bindings", function()
-  set_kind("object")
-  add_files("unit/cache_command_endpoint.cc")
-  add_deps("libilha", "liblv")
-end)
+target("ilha.native", function() add_files("unit/cache_command_endpoint.cc") end)
 
 target("lv", function()
-  add_deps("ilha.test-bindings")
   for _, name in ipairs({
     "wg_init",
     "cache_controller",

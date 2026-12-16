@@ -2,6 +2,12 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local ilha = require("ilha")
+local sc = require("sc")
+local simple = require("simple")
+local simtix = require("simtix")
+
 local test_utils = dofile("cache_test_utils.lua")
 local clone = test_utils.clone
 local sequence = test_utils.sequence

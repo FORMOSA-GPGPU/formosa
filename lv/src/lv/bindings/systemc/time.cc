@@ -8,7 +8,7 @@
 
 #include <memory>
 
-LV_MODULE(sc)
+LV_SCOPE(sc)
     .abstract_class("Socket",
                     lv::doc("Abstract Lua-facing SystemC/TLM socket endpoint"))
     .enumeration<sc_time_unit>("time_unit", "SEC", SC_SEC, "MS", SC_MS, "US",

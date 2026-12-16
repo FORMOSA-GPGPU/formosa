@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
+
 local function ns(value) return sc.time(value, sc.time_unit.NS) end
 local function until_ns(value) sc.start(ns(value) - sc.time_stamp()) end
 local clock = sc.clock("clock", ns(10))

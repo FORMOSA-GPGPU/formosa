@@ -3,17 +3,17 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Register the platform module as a configuration input, not just a hook import.
-includes("platform.lua")
+includes("lua/plic/platform.lua")
 
-target("plic.lua", function()
+target("plic.lua_package", function()
   set_kind("phony")
-  add_rules("lv.lua", { namespaces = { plic = "." } })
+  add_rules("lv.lua_package", { rootdir = "lua" })
 end)
 
 target("cp-plic-test", function()
   add_rules("riscv.elf", "lv.test")
   add_files("start.S", "program.c")
-  add_deps("lv.device", "plic.lua", "cp.lua")
+  add_deps("lv.device", "plic.lua_package", "cp_test.lua_package")
   set_filename("cp-plic-rv64.elf")
   add_cxflags(
     "-march=rv64im_zicsr",
@@ -37,7 +37,7 @@ target("cp-plic-test", function()
     local directory = target:autogendir()
     target:set("configdir", directory)
     target:add("includedirs", directory)
-    local platform = import("tests.plic.platform", { rootdir = os.projectdir() })()
+    local platform = import("tests.plic.lua.plic.platform", { rootdir = os.projectdir() })()
     for key, value in pairs(platform) do
       target:set("configvar", "PLIC_TEST_" .. key:upper(), string.format("0x%x", value))
     end

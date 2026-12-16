@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local simple = require("simple")
+local workload = require("workload")
+
 ---@see http://lua-users.org/wiki/BaseSixtyFour
 local b = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 

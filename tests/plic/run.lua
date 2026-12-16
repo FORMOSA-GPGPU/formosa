@@ -1,8 +1,12 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
-require("cp.cores")
-local Core = require("cp.command_processor")
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
+local workload = require("workload")
+local Core = require("cp_test.cores.cp.command_processor")
 local platform = require("plic.platform")
 
 local period = sc.time(10, sc.time_unit.NS)

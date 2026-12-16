@@ -2,12 +2,15 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local simple = require("simple")
+
 -- Addresses that differ only in the interleaved bank bits must occupy
 -- independent banks and different sets of the same bank. Without
 -- preserve-original-address plus a derived set-index shift, 0x00 and 0x100
 -- collide in one set of bank 0 and 0x100 evicts 0x00.
 
-local BankedCache = require("simtix.banked_cache")
+local simtix = require("simtix")
 local test_utils = dofile("cache_test_utils.lua")
 
 local MEM_SIZE = 65536
@@ -26,7 +29,7 @@ local initiator = simple.Initiator("initiator")
 local concurrent = simple.OutstandingInitiator("concurrent")
 local mmio_initiator = simple.Initiator("mmio_initiator")
 local memory = simple.Memory("memory", { size = MEM_SIZE, latency = 20 })
-local cache = BankedCache("cache", {
+local cache = simtix.BankedCache("cache", {
   cache_size_bytes = 512,
   block_size_bytes = BLOCK,
   num_banks = 4,

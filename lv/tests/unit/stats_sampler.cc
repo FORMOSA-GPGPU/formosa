@@ -115,7 +115,8 @@ void make_sampler(const std::string &name, const Group &root, sc_clock &clock,
   lua["clock"] = &clock;
   lua["sink"] = sink;
   lua["cycles"] = cycles;
-  lua.safe_script(name + " = stats.Sampler(root, clock, {period_cycles = " +
+  lua.safe_script(name +
+                  " = require('stats').Sampler(root, clock, {period_cycles = " +
                   "cycles, select = " + select + "})\n" + name +
                   ":add_sink(sink)\n" + name + ":start()");
 }
@@ -382,6 +383,7 @@ std::size_t stats_test::count_sampling_allocations(
 int sc_main(int argc, char *argv[]) {
   const std::string scenario = argc > 1 ? argv[1] : "";
   try {
+    run("require('stats')");
     if (scenario == "boundaries") {
       check_boundaries();
     } else if (scenario == "stop") {

@@ -8,8 +8,8 @@ local parser = require("argparse")(
 parser:option("--core", "Core module with has_ext_int, e.g. cp.command_processor"):count(1)
 parser:option("--elf", "Use a custom interrupt-test ELF")
 local args = parser:parse({ ... })
-local System = require("cp.system")
-local ok_core, Core = pcall(require, args.core)
+local System = require("cp_test.system")
+local ok_core, Core = pcall(System.load_core, args.core)
 if not ok_core then return parser:error(Core) end
 if not Core.has_ext_int then
   return parser:error(args.core .. " does not support external interrupts (has_ext_int=false)")

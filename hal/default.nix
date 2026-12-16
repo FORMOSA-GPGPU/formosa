@@ -22,7 +22,7 @@ let
       (root + "/fw/tinyprintf/LICENSE.BSD-new")
       (root + "/libcomm/include")
       (root + "/lv/device/include")
-      (root + "/ilha/lua/addr_map.lua")
+      (root + "/ilha/lua/ilha/addr_map.lua")
       (root + "/ilha/scripts/generate_header.lua")
       (root + "/ilha/scripts/generate_linker.lua")
       (root + "/formosa-sdk-xmake.lua")

@@ -210,24 +210,26 @@ class TraceManager final {
 TraceManager::Setting TraceManager::settings = TraceManager::Setting();
 
 // Expose settings to the Lua interface.
-using Setting = TraceManager::Setting;
-LV_BINDING(trace, Setting)
-    .property("streaming", &Setting::streaming,
-              lv::doc("Enable streaming trace writes."))
-    .property("file_write_period_ms", &Setting::file_write_period_ms,
-              lv::doc("Streaming file write period in milliseconds."))
-    .property("flush_period_ms", &Setting::flush_period_ms,
-              lv::doc("Perfetto flush period in milliseconds."))
-    .property("flush_period_sc_time", &Setting::flush_period_sc_time,
-              lv::doc("Optional SystemC-time flush period."))
-    .property("output_prefix", &Setting::output_prefix,
-              lv::doc("Trace output path prefix."))
-    .property("buffer_size_kb", &Setting::buffer_size_kb,
-              lv::doc("Trace buffer size in KiB."));
+void RegisterSettings() {
+  using Setting = TraceManager::Setting;
+  LV_BINDING(trace, Setting)
+      .property("streaming", &Setting::streaming,
+                lv::doc("Enable streaming trace writes."))
+      .property("file_write_period_ms", &Setting::file_write_period_ms,
+                lv::doc("Streaming file write period in milliseconds."))
+      .property("flush_period_ms", &Setting::flush_period_ms,
+                lv::doc("Perfetto flush period in milliseconds."))
+      .property("flush_period_sc_time", &Setting::flush_period_sc_time,
+                lv::doc("Optional SystemC-time flush period."))
+      .property("output_prefix", &Setting::output_prefix,
+                lv::doc("Trace output path prefix."))
+      .property("buffer_size_kb", &Setting::buffer_size_kb,
+                lv::doc("Trace buffer size in KiB."));
 
-LV_MODULE(trace).value("settings", sol::var(std::ref(TraceManager::settings)),
-                       lv::lua_type("trace.Setting"),
-                       lv::doc("Global trace settings."));
+  LV_SCOPE(trace).value("settings", sol::var(std::ref(TraceManager::settings)),
+                        lv::lua_type("trace.Setting"),
+                        lv::doc("Global trace settings."));
+}
 
 // For globally unique UUID allocation.
 uint64_t global_uuid = 1;
@@ -580,78 +582,82 @@ template void TraceCounter<float>(const Track &, std::string_view, float,
 template void TraceCounter<double>(const Track &, std::string_view, double,
                                    uint64_t, std::initializer_list<TraceArg>);
 
-LV_BINDING(trace, Track)
-    .constructor(
-        [](std::string_view name, bool is_counter) {
-          return CreateSubTrackWithName("Lua", name, is_counter);
-        },
-        lv::params(lv::param("name"), lv::param("is_counter")),
-        lv::doc("Create a Lua trace track."))
-    .constructor(
-        [](std::string_view name, bool is_counter, std::string_view parent) {
-          return CreateSubTrackWithName(parent, name, is_counter);
-        },
-        lv::params(lv::param("name"), lv::param("is_counter"),
-                   lv::param("parent")),
-        lv::doc("Create a trace track under the named parent track, such as "
-                "a module's."));
+void RegisterBindings() {
+  RegisterSettings();
+  LV_BINDING(trace, Track)
+      .constructor(
+          [](std::string_view name, bool is_counter) {
+            return CreateSubTrackWithName("Lua", name, is_counter);
+          },
+          lv::params(lv::param("name"), lv::param("is_counter")),
+          lv::doc("Create a Lua trace track."))
+      .constructor(
+          [](std::string_view name, bool is_counter, std::string_view parent) {
+            return CreateSubTrackWithName(parent, name, is_counter);
+          },
+          lv::params(lv::param("name"), lv::param("is_counter"),
+                     lv::param("parent")),
+          lv::doc("Create a trace track under the named parent track, such as "
+                  "a module's."));
 
-LV_MODULE(trace)
-    .function(
-        "CounterSink",
-        []() -> std::shared_ptr<stats::Sink> {
-          return std::make_shared<CounterSink>();
-        },
-        lv::doc("Write interval statistics to Perfetto counter tracks."))
-    .function(
-        "event_begin",
-        [](const Track &track, const char *category, const char *name) {
-          LV_TRACE_BEGIN(track, category, name);
-        },
-        lv::params(lv::param("track"), lv::param("category"),
-                   lv::param("name")),
-        lv::doc("Begin a trace event on a track."))
-    .function(
-        "event_begin",
-        [](const Track &track, const char *category, const char *name,
-           const sol::table &args) {
-          if (!track.enabled()) return;
-          WriteSliceBegin(track, category, name, SC_TIMESTAMP_NS,
-                          ToTraceArgs(args));
-        },
-        lv::params(lv::param("track"), lv::param("category"), lv::param("name"),
-                   lv::param("args")),
-        lv::doc("Begin a trace event with arguments, an array of {key, value} "
-                "pairs recorded in order; values are strings, booleans or "
-                "numbers, and a pair with a nil value is skipped."))
-    .function(
-        "event_end",
-        [](const Track &track) {
-          LV_TRACE_END(track);
-        },
-        lv::params(lv::param("track")),
-        lv::doc("End the current trace event on a track."))
-    .function(
-        "event_instant",
-        [](const Track &track, const char *category, const char *name) {
-          LV_TRACE_INSTANT(track, category, name);
-        },
-        lv::params(lv::param("track"), lv::param("category"),
-                   lv::param("name")),
-        lv::doc("Emit an instant trace event on a track."))
-    .function(
-        "event_instant",
-        [](const Track &track, const char *category, const char *name,
-           const sol::table &args) {
-          if (!track.enabled()) return;
-          WriteInstant(track, category, name, SC_TIMESTAMP_NS,
-                       ToTraceArgs(args));
-        },
-        lv::params(lv::param("track"), lv::param("category"), lv::param("name"),
-                   lv::param("args")),
-        lv::doc("Emit an instant trace event with arguments, an array of "
-                "{key, value} pairs recorded in order; values are strings, "
-                "booleans or numbers, and a pair with a nil value is "
-                "skipped."));
+  LV_SCOPE(trace)
+      .function(
+          "CounterSink",
+          []() -> std::shared_ptr<stats::Sink> {
+            return std::make_shared<CounterSink>();
+          },
+          lv::doc("Write interval statistics to Perfetto counter tracks."))
+      .function(
+          "event_begin",
+          [](const Track &track, const char *category, const char *name) {
+            LV_TRACE_BEGIN(track, category, name);
+          },
+          lv::params(lv::param("track"), lv::param("category"),
+                     lv::param("name")),
+          lv::doc("Begin a trace event on a track."))
+      .function(
+          "event_begin",
+          [](const Track &track, const char *category, const char *name,
+             const sol::table &args) {
+            if (!track.enabled()) return;
+            WriteSliceBegin(track, category, name, SC_TIMESTAMP_NS,
+                            ToTraceArgs(args));
+          },
+          lv::params(lv::param("track"), lv::param("category"),
+                     lv::param("name"), lv::param("args")),
+          lv::doc(
+              "Begin a trace event with arguments, an array of {key, value} "
+              "pairs recorded in order; values are strings, booleans or "
+              "numbers, and a pair with a nil value is skipped."))
+      .function(
+          "event_end",
+          [](const Track &track) {
+            LV_TRACE_END(track);
+          },
+          lv::params(lv::param("track")),
+          lv::doc("End the current trace event on a track."))
+      .function(
+          "event_instant",
+          [](const Track &track, const char *category, const char *name) {
+            LV_TRACE_INSTANT(track, category, name);
+          },
+          lv::params(lv::param("track"), lv::param("category"),
+                     lv::param("name")),
+          lv::doc("Emit an instant trace event on a track."))
+      .function(
+          "event_instant",
+          [](const Track &track, const char *category, const char *name,
+             const sol::table &args) {
+            if (!track.enabled()) return;
+            WriteInstant(track, category, name, SC_TIMESTAMP_NS,
+                         ToTraceArgs(args));
+          },
+          lv::params(lv::param("track"), lv::param("category"),
+                     lv::param("name"), lv::param("args")),
+          lv::doc("Emit an instant trace event with arguments, an array of "
+                  "{key, value} pairs recorded in order; values are strings, "
+                  "booleans or numbers, and a pair with a nil value is "
+                  "skipped."));
+}
 
 }  // namespace lv::trace

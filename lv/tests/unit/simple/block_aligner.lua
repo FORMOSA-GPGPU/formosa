@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local sc = require("sc")
+local simple = require("simple")
+
 -- System:
 -- ┌─────────┐
 -- │Initiator│

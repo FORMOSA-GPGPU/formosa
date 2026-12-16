@@ -2,6 +2,14 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local cp = require("cp")
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
+local trace = require("trace")
+local workload = require("workload")
+
 local args = { ... }
 
 trace.settings.streaming = true

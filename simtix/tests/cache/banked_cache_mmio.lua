@@ -2,7 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
-local BankedCache = require("simtix.banked_cache")
+local sc = require("sc")
+local simple = require("simple")
+local simtix = require("simtix")
 local test_utils = dofile("cache_test_utils.lua")
 
 local MEM_SIZE = 65536
@@ -32,7 +34,7 @@ local DATA_OUT = {
 local initiator = simple.Initiator("initiator")
 local mmio_initiator = simple.Initiator("mmio_initiator")
 local memory = simple.Memory("memory", { size = MEM_SIZE, latency = 4 })
-local cache = BankedCache("cache", {
+local cache = simtix.BankedCache("cache", {
   cache_size_bytes = 4096,
   block_size_bytes = BLOCK,
   num_banks = 4,

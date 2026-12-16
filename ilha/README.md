@@ -24,7 +24,7 @@ the build directory's `bin/` folder. The examples below use `build/`:
 ./build/bin/daemon.lua --config large_sm
 ```
 
-[`lua/config.lua`](lua/config.lua) holds the APCCAS2026 defaults.
+[`lua/ilha/config.lua`](lua/ilha/config.lua) holds the APCCAS2026 defaults.
 [`configs/apccas2026.lua`](configs/apccas2026.lua) returns `{}`; named and external
 configuration files supply overrides to those defaults. For example:
 
@@ -83,7 +83,7 @@ return param
   --sm simtix.pipelined_sm --sm-param ./sm.lua
 ```
 
-[`lua/config_cli.lua`](lua/config_cli.lua) applies settings in this fixed order,
+[`lua/ilha/config_cli.lua`](lua/ilha/config_cli.lua) applies settings in this fixed order,
 regardless of argument order:
 
 ```text
@@ -120,7 +120,7 @@ more than its MSHR count.
 A custom runner can apply overrides directly before constructing the system:
 
 ```lua
--- Run inside lv, which supplies sc and the registered component bindings.
+local sc = require("sc")
 local Config = require("ilha.config")
 local System = require("ilha.system")
 local Host = require("ilha.host")
@@ -160,8 +160,8 @@ local sm = make_sm("SM0", {
 })
 ```
 
-The atomic and pipelined simtix compositions instantiate ILHA bindings, so
-those complete compositions require the ILHA plugin to be linked.
+The atomic and pipelined Simtix compositions instantiate ILHA components,
+so both require the `ilha.native` shared library at runtime.
 
 ## Trace host commands
 
@@ -246,13 +246,13 @@ An interval excludes its end, except the last includes activity through stop. Se
 
 ## Keep software and hardware consistent
 
-[`lua/addr_map.lua`](lua/addr_map.lua) owns the fixed platform address map and
+[`lua/ilha/addr_map.lua`](lua/ilha/addr_map.lua) owns the fixed platform address map and
 platform ABI. Component register contracts live in lv's shared C headers.
 Xmake's `ilha-platform-data` target invokes two Lua generators, including for
 HAL/firmware-only builds:
 
 ```text
-ilha/lua/addr_map.lua
+ilha/lua/ilha/addr_map.lua
   ├─ scripts/generate_header.lua → formosa_addr_map.h
   └─ scripts/generate_linker.lua → ilha_memory.ld
 ```

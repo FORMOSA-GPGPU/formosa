@@ -2,6 +2,8 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local lv = require("lv")
+
 -- Runs one barrier kernel over a full work-group. Each case's output checks
 -- validate what the simulator reports (see xmake.lua).
 

@@ -14,8 +14,8 @@ parser
   end)
   :default("2097152")
 local args = parser:parse({ ... })
-local System = require("cp.system")
-local ok, Core = pcall(require, args.core)
+local System = require("cp_test.system")
+local ok, Core = pcall(System.load_core, args.core)
 if not ok then return parser:error(Core) end
 local xlen = Core.isa:match("^rv(32)i") or Core.isa:match("^rv(64)i")
 if not xlen then return parser:error("prog0 requires an RV32I or RV64I core") end

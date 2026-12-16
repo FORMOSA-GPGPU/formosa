@@ -2,6 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local dramsys = require("dramsys")
+local sc = require("sc")
 local bit = require("bit")
 
 -- Testing DRAMSys

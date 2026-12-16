@@ -8,8 +8,8 @@ classes, and callers touched by the task.
 Use this branch when editing `LV_SCHEMA`, `LV_BINDING`, binding registration, or
 another declaration that can change the generated Lua API.
 
-1. Build the owning target from the current tree so
-   `.cache/lv_meta/lv_api.lua` is current.
+1. Run `xmake build lv-docgen` in the current tree so
+   `.cache/lv_meta/<scope>/native.lua` is current.
 2. Record the affected constructors, methods, properties, and ports.
 3. After the change, rebuild and compare only that affected public surface.
 4. Accept requested additions. Preserve existing names and signatures unless

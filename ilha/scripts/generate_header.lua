@@ -8,7 +8,7 @@
 function main(output_file, source_dir, module_name)
   assert(output_file and source_dir, "usage: generate_header.lua <output-file> <source-dir>")
   ---@diagnostic disable-next-line: undefined-global -- provided by xmake lua.
-  local address_map_module = import("ilha.lua.addr_map", { rootdir = source_dir })
+  local address_map_module = import("ilha.lua.ilha.addr_map", { rootdir = source_dir })
   local address_map = table.clone(address_map_module.xmake_address_map())
   if module_name then
     ---@diagnostic disable-next-line: undefined-global -- provided by xmake lua.
@@ -161,7 +161,7 @@ function main(output_file, source_dir, module_name)
   }
 
   local lines = {
-    "/* Generated from ilha/lua/addr_map.lua. Do not edit. */",
+    "/* Generated from ilha/lua/ilha/addr_map.lua. Do not edit. */",
     "#ifndef FORMOSA_ADDR_MAP_H",
     "#define FORMOSA_ADDR_MAP_H",
     "#include <lv/mmio/simple/clint.h>",

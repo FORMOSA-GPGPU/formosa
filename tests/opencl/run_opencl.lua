@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local lv = require("lv")
+local sc = require("sc")
+local trace = require("trace")
+
 ---@type ilha.system
 local System = require("ilha.system")
 local Host = require("ilha.host")

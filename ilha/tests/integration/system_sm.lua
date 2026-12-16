@@ -1,6 +1,9 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local simple = require("simple")
+
 local args = { ... }
 local util = require("lv.util")
 local runfile = util.runfile

@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local ilha = require("ilha")
+local sc = require("sc")
+local simple = require("simple")
+local trace = require("trace")
 local bit = require("bit")
 
 trace.settings.streaming = true

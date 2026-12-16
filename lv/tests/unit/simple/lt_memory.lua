@@ -1,6 +1,11 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local sc = require("sc")
+local simple = require("simple")
+local workload = require("workload")
+
 -- simple.LtMemory through its standard socket: zero initialization, annotated
 -- latency without waiting, byte enables, one storage shared by blocking, DMI
 -- and debug transport and the backdoor, error responses, and ELF

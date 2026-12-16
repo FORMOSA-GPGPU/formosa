@@ -12,8 +12,8 @@ namespace simtix {
 
 Instr Decode(uint32_t iword) { return Decode<DefaultInstructionSet>(iword); }
 
-LV_MODULE(simtix).function("decode", &Decode<DefaultInstructionSet>,
-                           lv::params("iword"),
-                           lv::doc("Decode a RISC-V instruction word"));
+LV_SCOPE(simtix).function("decode", &Decode<DefaultInstructionSet>,
+                          lv::params("iword"),
+                          lv::doc("Decode a RISC-V instruction word"));
 
 }  // namespace simtix

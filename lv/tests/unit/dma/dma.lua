@@ -26,6 +26,11 @@
 -- System-level Host/Device DMA are two instances of this class with different
 -- port bindings; this test covers the dual-port engine itself.
 
+local dma = require("dma")
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
+
 local period = sc.time(10, sc.time_unit.NS)
 local clock = sc.clock("clock", period)
 

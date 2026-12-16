@@ -2,6 +2,8 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local lv = require("lv")
+
 -- Writes into a private stack slot that no launched thread owns. The
 -- simulator's private stack check must stop the run (see xmake.lua).
 

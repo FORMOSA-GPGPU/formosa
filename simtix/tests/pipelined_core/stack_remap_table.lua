@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local simple = require("simple")
+local simtix = require("simtix")
+
 local period = sc.time(1, sc.time_unit.NS)
 local clock = sc.clock("clock", period)
 local initiator = simple.Initiator("initiator")

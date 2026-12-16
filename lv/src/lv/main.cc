@@ -86,27 +86,31 @@ int main(int argc, char *argv[]) {
         log_cfg.color = false;
       // "auto" → nullopt (Quill isatty detection)
     }
+    // Quill must stop before Lua finalizes any remaining FileTracers at
+    // process exit. Register the VM destructor before the logging backend.
+    auto &lua = lv::Runtime();
     lv::log::init(log_cfg);
 
-    if (program.get<bool>("--docgen")) {
-      lv::Println("{}", lv::docgen::GenerateLuaLS());
-      lv::log::flush();  // async sink: ensure the dump lands before exit
-      return EXIT_SUCCESS;
-    }
-
+    const bool docgen = program.get<bool>("--docgen");
     auto script = program.present<std::string>("script.lua");
-    if (!script) Fatal("missing script.lua\n{}", program.help().str());
+    if (!docgen && !script)
+      Fatal("missing script.lua\n{}", program.help().str());
 
-    auto &lua = lv::Runtime();
+    {
+      sol::protected_function require = lua["require"];
+      auto result = require(docgen ? "lv_docgen" : "lv_preload");
+      if (!result.valid()) {
+        sol::error err = result;
+        Fatal("{}", err.what());
+      }
+    }
+    if (docgen) return EXIT_SUCCESS;
+
     sol::load_result fx = lua.load_file(*script);
     if (!fx.valid()) {
       sol::error err = fx;
       Fatal("{}", err.what());
     }
-
-    LV_INFO("Loaded {} modules in {:.3f} ms",
-            lv::BindingLoadStats::num_modules(),
-            lv::BindingLoadStats::load_time_us() / 1000.0);
 
     sol::safe_function_result result = fx(sol::as_args(script_options));
     if (!result.valid()) {

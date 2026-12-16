@@ -1,0 +1,14 @@
+-- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
+--
+-- SPDX-License-Identifier: Apache-2.0
+
+require("lv_preload")
+
+-- The build requests one module per metadata file. lv --docgen dumps them all.
+local lv = require("lv.native")
+local mode, scope = ...
+if mode == "--scope" then
+  io.write(lv.generate_luals(assert(scope)))
+else
+  io.write(lv.generate_luals())
+end

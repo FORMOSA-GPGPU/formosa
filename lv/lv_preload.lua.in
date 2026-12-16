@@ -1,0 +1,9 @@
+-- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
+--
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Register all native usertypes and TLM extensions before running Lua code
+-- that may allocate a payload. SystemC sizes its extension array at construction.
+for _, module in ipairs({ ${LV_NATIVE_MODULES} }) do
+  require(module)
+end

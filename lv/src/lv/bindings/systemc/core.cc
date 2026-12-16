@@ -5,7 +5,7 @@
 #include <liblv/binding.h>
 #include <systemc.h>
 
-LV_MODULE(sc)
+LV_SCOPE(sc)
     .function(
         "start",
         [] {

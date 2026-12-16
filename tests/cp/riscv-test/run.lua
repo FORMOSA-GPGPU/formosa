@@ -13,8 +13,8 @@ parser
   end)
   :default("2097152")
 local args = parser:parse({ ... })
-local System = require("cp.system")
-local ok, Core = pcall(require, args.core)
+local System = require("cp_test.system")
+local ok, Core = pcall(System.load_core, args.core)
 if not ok then parser:error(Core) end
 local elf_path = args.elf
   or require("lv.util").runfile("tests/cp/riscv-test/" .. Core.isa .. ".elf")
@@ -30,7 +30,7 @@ for _, path in ipairs({ elf_path, manifest_path }) do
   end
   file:close()
 end
-local ok_check, check = pcall(require("cp.riscv-test.check").checker, manifest_path)
+local ok_check, check = pcall(require("cp_test.riscv-test.check").checker, manifest_path)
 if not ok_check then parser:error(check) end
 local system = System("test", args.core)
 local count = system:run(elf_path, check, { max_cycles = args.max_cycles })

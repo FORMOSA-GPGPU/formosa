@@ -7,8 +7,22 @@ local function resource_rule(rule_name, kind, mapping)
     on_load(function(target)
       import("lv.layout")
       local dirs = layout.directories()
+      local sources = target:extraconf("rules", rule_name, mapping)
+      if mapping == "rootdir" then
+        local root = assert(sources, "missing rootdir for " .. target:name())
+        -- Preserve top-level directory names so LuaLS and LV see the same module paths.
+        sources = {}
+        local subdirs = os.dirs(path.join(path.absolute(root, target:scriptdir()), "*"))
+        assert(
+          #subdirs > 0,
+          "no resource directories found in " .. root .. " for " .. target:name()
+        )
+        for _, dir in ipairs(subdirs) do
+          sources[path.filename(dir)] = dir
+        end
+      end
       local entries = {}
-      for name, source in pairs(target:extraconf("rules", rule_name, mapping) or {}) do
+      for name, source in pairs(sources or {}) do
         local destination = path.join(dirs[kind], name)
         source = path.absolute(source, target:scriptdir())
         local directory = os.isdir(source)
@@ -60,8 +74,37 @@ local function resource_rule(rule_name, kind, mapping)
   end)
 end
 
-resource_rule("lv.lua", "lua", "namespaces")
+resource_rule("lv.lua_package", "lua", "rootdir")
 resource_rule("lv.runfiles", "runfiles", "files")
+
+-- A <scope>.native target exports the table registered by LV_BINDING(scope, ...).
+rule("lv.native", function()
+  local template = path.join(os.scriptdir(), "native.cc.in")
+  on_load(function(target)
+    import("core.project.config")
+    import("lv.layout")
+    local scope = assert(target:name():match("^([%a_][%w_]*)%.native$"), "expected <scope>.native")
+    target:data_set("lv.native.scope", scope)
+    local dir = path.join(layout.directories().native, scope)
+    local generated = path.join(target:autogendir(), "rules/lv.native")
+    target:add("configfiles", template, {
+      prefixdir = path.relative(generated, target:configdir()),
+      variables = { LV_SCOPE = scope },
+    })
+    target:add("files", path.join(generated, "native.cc"), { always_added = true })
+    target:set("kind", "shared")
+    target:add("deps", "liblv")
+    target:set("filename", "native.so")
+    target:set("targetdir", path.join(config.builddir(), dir))
+    target:set("prefixdir", "", { libdir = dir })
+    target:add(
+      "installfiles",
+      path.absolute(target:targetfile()),
+      { prefixdir = dir, public = true }
+    )
+    target:add("rpathdirs", path.join("@loader_path", path.relative("lib", dir)))
+  end)
+end)
 
 -- Artifact owners use the host LV interpreter while retaining their own
 -- native test/build dependencies (including cross-compiled executables).

@@ -55,11 +55,11 @@ target("baremetal.common", function()
   add_includedirs("common", "$(projectdir)/fw/tinyprintf", { public = true })
 end)
 
-target("baremetal-freertos.lua", function()
+target("baremetal-freertos.lua_package", function()
   set_kind("phony")
-  add_rules("lv.lua", { namespaces = { ["baremetal-freertos"] = "." } })
+  add_rules("lv.lua_package", { rootdir = "lua" })
 end)
 
-target("lv", function() add_deps("baremetal-freertos.lua") end)
+target("lv", function() add_deps("baremetal-freertos.lua_package") end)
 
 includes("baremetal_demo/xmake.lua", "freertos_demo/xmake.lua")

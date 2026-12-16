@@ -7,6 +7,7 @@ function directories()
   return {
     bin = "bin",
     lua = "share/lv/lua",
+    native = "lib/lv/lua",
     runfiles = "share/lv/runfiles",
     scripts = "share/lv/scripts",
   }
@@ -22,6 +23,7 @@ end
 function runtime_defines(target)
   local dirs = directories()
   target:add("defines", 'LV_DEFAULT_RUNTIMEPATH="' .. path.relative(dirs.lua, dirs.bin) .. '"')
+  target:add("defines", 'LV_NATIVE_DIR="' .. path.relative(dirs.native, dirs.bin) .. '"')
   target:add(
     "defines",
     'LV_DEFAULT_RUNFILES_ROOT="' .. path.relative(dirs.runfiles, dirs.bin) .. '"'

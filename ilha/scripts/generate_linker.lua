@@ -8,7 +8,7 @@
 function main(output_file, source_dir, module_name)
   assert(output_file and source_dir, "usage: generate_linker.lua <output-file> <source-dir>")
   ---@diagnostic disable-next-line: undefined-global -- provided by xmake lua.
-  local address_map_module = import("ilha.lua.addr_map", { rootdir = source_dir })
+  local address_map_module = import("ilha.lua.ilha.addr_map", { rootdir = source_dir })
   local address_map = table.clone(address_map_module.xmake_address_map())
   if module_name then
     ---@diagnostic disable-next-line: undefined-global -- provided by xmake lua.
@@ -28,7 +28,7 @@ function main(output_file, source_dir, module_name)
   local file = assert(io.open(output_file, "w"))
   file:write(string.format(
     [[
-/* Generated from ilha/lua/addr_map.lua. Do not edit. */
+/* Generated from ilha/lua/ilha/addr_map.lua. Do not edit. */
 MEMORY
 {
   ROM (RX): ORIGIN = 0x%X, LENGTH = 0x%X

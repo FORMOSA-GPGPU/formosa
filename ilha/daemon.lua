@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local lv = require("lv")
+local sc = require("sc")
+local trace = require("trace")
+
 trace.settings.streaming = true
 trace.settings.file_write_period_ms = 100
 trace.settings.flush_period_ms = 250

@@ -12,11 +12,13 @@ for _, xlen in ipairs({ 32, 64 }) do
     add_includedirs(".", "$(projectdir)/third-party/riscv-tests/isa/macros/scalar")
     on_load(function(target)
       local build = import("tests.cp.build", { rootdir = os.projectdir() })
-      local directory = path.absolute(target:autogendir(), os.projectdir())
+      -- A source directly under autogendir maps to gens/./, which Xmake
+      -- cannot create for a clean absolute build directory.
+      local directory = path.absolute(path.join(target:autogendir(), "isa"), os.projectdir())
       os.mkdir(directory)
       local plan = import("tests.cp.riscv-test.prepare", { rootdir = os.projectdir() })(
         isa,
-        import("tests.cp.platform", { rootdir = os.projectdir() })(),
+        import("tests.cp.lua.cp_test.platform", { rootdir = os.projectdir() })(),
         path.join(os.projectdir(), "third-party/riscv-tests"),
         target:scriptdir()
       )

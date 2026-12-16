@@ -2,6 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local sc = require("sc")
+
 -- Which writes dbg.AccessWatcher reports over the TLM paths that the
 -- simulator's own initiators and targets never take: a target that completes
 -- a write by returning TLM_COMPLETED for BEGIN_REQ, an initiator that

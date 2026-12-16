@@ -2,6 +2,8 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+
 local M = {}
 
 function M.fill(size, byte)

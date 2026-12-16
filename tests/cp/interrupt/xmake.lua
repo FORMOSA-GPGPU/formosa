@@ -19,7 +19,7 @@ for _, xlen in ipairs({ 32, 64 }) do
         "ldflags",
         string.format(
           "-Wl,-Ttext=0x%x",
-          import("tests.cp.platform", { rootdir = os.projectdir() })().text_base
+          import("tests.cp.lua.cp_test.platform", { rootdir = os.projectdir() })().text_base
         ),
         { force = true }
       )

@@ -2,6 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local sc = require("sc")
+
 -- dbg.Monitor and dbg.AccessWatcher pass every transport call on through
 -- dbg::PassThrough. Each sits between the endpoints of a dbg.PassThroughTester
 -- on every path its target can answer on, and the tester checks that calls,

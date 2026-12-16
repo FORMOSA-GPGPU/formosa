@@ -2,6 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local sc = require("sc")
+
 for i = 1, 10 do
   do
     local period = sc.time(10, sc.time_unit.NS)

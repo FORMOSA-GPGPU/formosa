@@ -10,8 +10,8 @@ Compose a Lunaverse system hierarchy from available modules. Producing a reusabl
 ## Procedure
 
 1. **Inspect current hierarchy and API**
-   - Rebuild the owning target so `.cache/lv_meta/lv_api.lua` regenerates; the file records no provenance, so never trust a copy from an unknown build.
-   - Inspect target hierarchy (`simtix/lua/pipelined_sm.lua` or `tests/formosa/lua/system.lua`) and available modules in the regenerated file.
+   - Run `xmake build lv-docgen` so `.cache/lv_meta/<scope>/native.lua` regenerates; the file records no provenance, so never trust a copy from an unknown build.
+   - Inspect target hierarchy (`simtix/lua/simtix/pipelined_sm.lua` or `ilha/lua/ilha/system.lua`) and available modules in the regenerated file.
    - If the task also edits an API-producing declaration, capture its affected public surface using the interface-sensitive branch of the [Lua API compatibility gate](../references/lua-api-compatibility.md).
    - *Criterion*: Target hierarchy and candidate modules identified; affected API baseline captured only when the task can change the generated API.
 

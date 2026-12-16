@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
+
 -- An AccessWatcher must not change timing and must report exactly the writes
 -- that overlap its watched ranges and that the target completes with OK.
 

@@ -2,9 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
-target("kernel-sim.lua", function()
+target("kernel-sim.lua_package", function()
   set_kind("phony")
-  add_rules("lv.lua", { namespaces = { ["kernel-sim"] = "lua" } })
+  add_rules("lv.lua_package", { rootdir = "lua" })
 end)
 
 rule("kernel-sim.elf", function()
@@ -13,7 +13,7 @@ rule("kernel-sim.elf", function()
     target:add("cxflags", "-mcpu=formosa-gpgpu", "-mabi=lp64", { force = true })
     target:add("asflags", "-mcpu=formosa-gpgpu", "-mabi=lp64", { force = true })
     target:set("optimize", "faster")
-    target:add("deps", "kernel-sim.lua")
+    target:add("deps", "kernel-sim.lua_package")
   end)
   on_config(function(target)
     import("lv.layout")

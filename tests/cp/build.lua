@@ -2,16 +2,16 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
--- This directory contains only cp.core adapters; helpers live outside it.
+-- This directory contains only cp_test.core adapters; helpers live outside it.
 local function cores()
-  local root = path.join(os.projectdir(), "tests/cp/cores")
+  local root = path.join(os.projectdir(), "tests/cp/lua/cp_test/cores")
   local files = os.files(path.join(root, "**.lua"))
   table.sort(files)
   local adapters = {}
   for _, file in ipairs(files) do
     local name = path.relative(file, root):gsub("%.lua$", ""):gsub("[/\\]", ".")
     local adapter = import(name, { rootdir = root })()
-    assert(type(adapter.isa) == "string", "expected cp.core adapter: " .. name)
+    assert(type(adapter.isa) == "string", "expected cp_test.core adapter: " .. name)
     table.insert(adapters, { name = name, adapter = adapter })
   end
   return adapters

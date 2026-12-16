@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local simple = require("simple")
+local stats = require("stats")
+local trace = require("trace")
+
 local period = sc.time(1, sc.time_unit.NS)
 local clock = sc.clock("clock", period)
 local memory = simple.Memory("memory", { size = 1024, latency = 2 })

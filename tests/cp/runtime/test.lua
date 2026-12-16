@@ -4,8 +4,8 @@
 local parser = require("argparse")("runtime/test.lua", "Check the standalone CP C runtime.")
 parser:option("--core", "CPU adapter module"):count(1)
 local args = parser:parse({ ... })
-local System = require("cp.system")
-local Core = require(args.core)
+local System = require("cp_test.system")
+local Core = System.load_core(args.core)
 local arch = Core.isa:match("^(rv32im)") or Core.isa:match("^(rv64im)")
 assert(arch, "runtime test requires RV32IM or RV64IM")
 local value = arch == "rv64im" and "4294967296" or "4294967295"

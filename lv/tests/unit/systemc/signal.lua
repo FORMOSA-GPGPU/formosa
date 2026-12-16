@@ -2,6 +2,8 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+
 local sig_bool = sc.signal("signal_test", false)
 local wait_time = sc.time(10, sc.time_unit.NS)
 assert(sig_bool:read() == false, "Initial value must be false")

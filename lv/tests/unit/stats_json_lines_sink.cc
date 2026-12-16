@@ -60,11 +60,11 @@ void stats_test::check_jsonl_allocations() {
   lua["root"] = root;
   lua["clock"] = &clock;
   lua["path"] = std::string(path);
-  run(R"(jsonl = stats.JsonLinesSink(clock, {
+  run(R"(jsonl = require("stats").JsonLinesSink(clock, {
     path = path, gate = { "PipelinedCore.edges" } }))");
   const std::size_t allocated = count_sampling_allocations(
       [] {
-        run(R"(written = stats.Sampler(root, clock, { period_cycles = 1,
+        run(R"(written = require("stats").Sampler(root, clock, { period_cycles = 1,
           select = { "PipelinedCore.edges", "per_idle", "per_edge" } })
         written:add_sink(jsonl)
         written:start())");

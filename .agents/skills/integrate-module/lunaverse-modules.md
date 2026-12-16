@@ -13,10 +13,10 @@ Select the first viable route:
 
 ## Placement
 
-- **Generic component**: `lv/src/lv/bindings/<ns>/`
+- **Generic component**: `lv/src/lv/bindings/<scope>/`
 - **GPGPU arch**: `simtix/src/<area>/`
-- **Lua composite**: `$project/lua/` → `require("$project.name")` via the `lv.lua` rule
-- **Formosa system wiring**: `tests/formosa/lua/`
+- **Lua composite**: `$project/lua/<scope>/` → `require("<scope>")` via the `lv.lua_package` rule
+- **Formosa system wiring**: `ilha/lua/ilha/`
 
 ## Canonical examples
 
@@ -24,23 +24,23 @@ Inspect these files for conventions and patterns:
 
 | Pattern | Reference Path |
 | :--- | :--- |
-| Lua composition | `simtix/lua/banked_memory.lua` |
-| Lua hierarchy | `simtix/lua/pipelined_sm.lua` |
+| Lua composition | `simtix/lua/simtix/banked_memory.lua` |
+| Lua hierarchy | `simtix/lua/simtix/pipelined_sm.lua` |
 | native SystemC | `lv/src/lv/bindings/simple/constant_table.cc` |
 | thin binding | `lv/src/lv/bindings/dramsys/dramsys.cc` + `lv/tests/unit/dramsys/dramsys.lua` |
 | RTL source | `lv/src/lv/bindings/simple/vclint.sv` |
 | Verilated wrapper | `lv/src/lv/bindings/simple/vclint.cc` + `lv/tests/unit/simple/vclint.lua` |
 | Verilated time | `lv/src/liblv/vl_time.cc` |
 | Lua test registration | `lv/tests/xmake.lua` |
-| Binding object target | `simtix/xmake.lua` (`simtix`) |
-| Generated API | `.cache/lv_meta/lv_api.lua` |
+| Native binding target | `simtix/xmake.lua` (`simtix.native`) |
+| Generated API | `.cache/lv_meta/<scope>/native.lua` |
 
 ## Gotchas
 
 - Keep a Lua-only binding's class and implementation in one `.cc`; add a header
   when another C++ translation unit consumes the type.
 - New `.cc` must belong to the owning Xmake target, including through its existing source glob.
-- A new binding object target must be an explicit dependency of `lv`.
+- Use `lv.native` for `<scope>.native`. Make the Lua package depend on it with `{ inherit = false }` and add the package as a dependency of `lv`.
 - Lua classes that own a SystemC hierarchy use `require("lv.sc_module").wrap`
 - Constructors are name-first
 

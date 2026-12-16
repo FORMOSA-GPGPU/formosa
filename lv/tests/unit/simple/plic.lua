@@ -1,6 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
 local bit = require("bit")
 
 local period = sc.time(10, sc.time_unit.NS)

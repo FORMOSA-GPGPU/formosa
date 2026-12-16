@@ -1,6 +1,11 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
+local cp = require("cp")
+local dbg = require("dbg")
+local sc = require("sc")
+local simple = require("simple")
+
 -- Each binding failure gets a fresh SystemC simulation in its own test process.
 local scenario = assert(({ ... })[1], "expected a binding scenario")
 local clock = sc.clock("clock", sc.time(10, sc.time_unit.NS))

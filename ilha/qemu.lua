@@ -2,6 +2,9 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local trace = require("trace")
+
 -- Boot a minimal Linux guest (tools/qemu-guest.nix) in QEMU with the device
 -- attached as a vfio-user PCI endpoint. The simulation runs in this process
 -- until the guest powers off. Given a command, the guest runs it as root from

@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+local simple = require("simple")
+
 local missing = ({ ... })[1] == "missing"
 local function rejects(fn, expected)
   local ok, message = pcall(fn)

@@ -1,7 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
-local benchmark = require("cp.benchmark.check")
+local benchmark = require("cp_test.benchmark.check")
 
 local function checker(iterations, errors)
   local phase = 0
@@ -56,4 +56,4 @@ check = checker(10, 0)
 assert(check(1, 1) == nil)
 assert(check(2, 2) == nil)
 assert(check(2, 8) == nil, "benchmark completed before validation")
-print("cp.benchmark.check: timing and result validation checks passed")
+print("cp_test.benchmark.check: timing and result validation checks passed")

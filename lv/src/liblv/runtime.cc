@@ -126,6 +126,10 @@ class Runtime {
     sol::table package = lua_["package"];
     const std::string default_package_path = package["path"];
     package["path"] = LuaPackagePath(lua_roots) + default_package_path;
+    const std::string default_cpath = package["cpath"];
+    package["cpath"] =
+        (executable_dir / LV_NATIVE_DIR / "?.so").generic_string() + ";" +
+        default_cpath;
 
     const char *runfiles_root = std::getenv("LV_RUNFILES_ROOT");
     lua_["__RUNFILE_PATH__"] = PathWithTrailingSlash(

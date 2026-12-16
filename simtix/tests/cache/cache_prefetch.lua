@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local ilha = require("ilha")
+local sc = require("sc")
+local simple = require("simple")
+local simtix = require("simtix")
+
 local MEM_SIZE = 65536
 local MEM_LATENCY = 50
 local period = sc.time(1, sc.time_unit.NS)

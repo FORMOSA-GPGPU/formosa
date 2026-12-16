@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local lv = require("lv")
+local sc = require("sc")
+local simtix = require("simtix")
+
 -- Keep every case deterministic so the expected cache-line requests can be
 -- checked explicitly. Stack remap stays disabled; this test targets only LSU
 -- coalescing, store byte-enable generation, and load scatter.

@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
+local ipc = require("ipc")
+local sc = require("sc")
+local simple = require("simple")
+
 -- ipc_test.lua
 --
 -- Agent utilizes libcomm V2 and can handle bi-directional transactions (full duplex), which is

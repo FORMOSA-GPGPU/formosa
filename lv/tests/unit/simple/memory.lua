@@ -2,6 +2,7 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local simple = require("simple")
 local bit = require("bit")
 
 -- Testing a simple.Memory

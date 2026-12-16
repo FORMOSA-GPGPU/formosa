@@ -2,6 +2,8 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local ilha = require("ilha")
+
 -- Feeds ilha.command_trace the Host ABI writes a scratch-link watcher reports,
 -- with the annotation a labelled packet write carries, and checks the slices
 -- it records. Packets are built from the Host ABI types, which requiring

@@ -876,58 +876,62 @@ void Group::reset() {
   for (auto &entry : data_->groups) entry.second.reset();
 }
 
-LV_BINDING(stats, Expr)
-    .set(sol::meta_function::addition, detail::binary_binding(detail::add))
-    .set(sol::meta_function::subtraction, detail::binary_binding(detail::sub))
-    .set(sol::meta_function::multiplication,
-         detail::binary_binding(detail::mul))
-    .set(sol::meta_function::division, detail::binary_binding(detail::div))
-    .set(sol::meta_function::unary_minus,
-         static_cast<Expr (*)(const Expr &)>(&operator-))
-    .set(sol::meta_function::to_string, &Expr::expr);
+void RegisterBindings() {
+  LV_BINDING(stats, Expr)
+      .set(sol::meta_function::addition, detail::binary_binding(detail::add))
+      .set(sol::meta_function::subtraction, detail::binary_binding(detail::sub))
+      .set(sol::meta_function::multiplication,
+           detail::binary_binding(detail::mul))
+      .set(sol::meta_function::division, detail::binary_binding(detail::div))
+      .set(sol::meta_function::unary_minus,
+           static_cast<Expr (*)(const Expr &)>(&operator-))
+      .set(sol::meta_function::to_string, &Expr::expr);
 
-LV_BINDING(stats, Selection)
-    .method("capture", &Selection::capture,
-            lv::doc("Capture an independent statistics group."));
+  LV_BINDING(stats, Selection)
+      .method("capture", &Selection::capture,
+              lv::doc("Capture an independent statistics group."));
 
-LV_BINDING(stats, Group)
-    .method("select",
-            sol::resolve<Selection(const Path &) const>(&Group::select),
-            lv::params("patterns"))
-    .method("select",
-            sol::resolve<Selection(const Path &, const Path &) const>(
-                &Group::select),
-            lv::params("patterns", "exclude"),
-            lv::doc("Select paths for independent snapshots."))
-    .set(sol::meta_function::subtraction, &Group::operator-)
-    .constructor<const char *>(
-        lv::params("name"),
-        lv::doc("Create a statistics group owning its registered data."))
-    .method("sub_group", &Group::sub_group, lv::params("name"),
-            lv::doc("Get the group registered under this name."))
-    .method("get", &Group::get, lv::params("name"),
-            lv::doc("Get a read-only live scalar expression. The expression "
-                    "retains its data across reset and source destruction. "
-                    "Missing names and non-scalar statistics are errors."))
-    .method(
-        "add_real_formula", &Group::add_formula<Real>,
-        lv::params("name", "desc", "expression"),
-        lv::doc("Register a formula whose dump uses floating-point arithmetic; "
-                "return a live expression. References use their consumer's "
-                "arithmetic. Expressions support +, -, *, / and unary minus."))
-    .method(
-        "add_integer_formula", &Group::add_formula<Integer>,
-        lv::params("name", "desc", "expression"),
-        lv::doc("Register a formula whose dump uses int64 arithmetic without "
-                "converting counters through Lua numbers; return a live "
-                "expression. References use their consumer's arithmetic."))
-    .method("add_sub_group", &Group::add_sub_group, lv::params("sub_group"),
-            lv::doc("Retain a child group's statistics data. Registration "
-                    "names must be unique; cycles are rejected."))
-    .method("dump_toml", &Group::dump_toml,
-            lv::doc("Dump the group and children as TOML."))
-    .method("reset", &Group::reset,
-            lv::doc("Reset child counters and arrays without changing formula "
-                    "definitions."));
+  LV_BINDING(stats, Group)
+      .method("select",
+              sol::resolve<Selection(const Path &) const>(&Group::select),
+              lv::params("patterns"))
+      .method("select",
+              sol::resolve<Selection(const Path &, const Path &) const>(
+                  &Group::select),
+              lv::params("patterns", "exclude"),
+              lv::doc("Select paths for independent snapshots."))
+      .set(sol::meta_function::subtraction, &Group::operator-)
+      .constructor<const char *>(
+          lv::params("name"),
+          lv::doc("Create a statistics group owning its registered data."))
+      .method("sub_group", &Group::sub_group, lv::params("name"),
+              lv::doc("Get the group registered under this name."))
+      .method("get", &Group::get, lv::params("name"),
+              lv::doc("Get a read-only live scalar expression. The expression "
+                      "retains its data across reset and source destruction. "
+                      "Missing names and non-scalar statistics are errors."))
+      .method(
+          "add_real_formula", &Group::add_formula<Real>,
+          lv::params("name", "desc", "expression"),
+          lv::doc(
+              "Register a formula whose dump uses floating-point arithmetic; "
+              "return a live expression. References use their consumer's "
+              "arithmetic. Expressions support +, -, *, / and unary minus."))
+      .method(
+          "add_integer_formula", &Group::add_formula<Integer>,
+          lv::params("name", "desc", "expression"),
+          lv::doc("Register a formula whose dump uses int64 arithmetic without "
+                  "converting counters through Lua numbers; return a live "
+                  "expression. References use their consumer's arithmetic."))
+      .method("add_sub_group", &Group::add_sub_group, lv::params("sub_group"),
+              lv::doc("Retain a child group's statistics data. Registration "
+                      "names must be unique; cycles are rejected."))
+      .method("dump_toml", &Group::dump_toml,
+              lv::doc("Dump the group and children as TOML."))
+      .method(
+          "reset", &Group::reset,
+          lv::doc("Reset child counters and arrays without changing formula "
+                  "definitions."));
+}
 
 }  // namespace lv::stats

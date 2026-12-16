@@ -45,36 +45,39 @@ BSS; CPU test images are identity-linked (virtual address equals physical addres
 Custom images must follow the same bare-metal mapping. This intentionally uses
 the memory loader rather than pre-elaboration debug transport: multi-socket
 debug callbacks are connected only at elaboration. Runtime observations use the
-debugger through the crossbar. `cp.memory_policy` excludes externally observed
+debugger through the crossbar. `cp_test.memory_policy` excludes externally observed
 mailboxes and interrupt probes from FastISS private run-ahead, even though RAM
 can grant a larger DMI range.
 
 ## How it works
 
-- `cores/`: modules with the shared [cp.core interface](system.lua), wrapped
-  with `lv.sc_module`. They expose capabilities, ports, and `boot(entry)`.
-- `platform.lua`: the test platform's memory layout and reset duration in cycles.
-- `system.lua`: builds memory, UART, and an optional CLINT, wires the core, and runs an ELF.
-- Each program directory owns its sources, runner, result checks, and checker tests.
-  Programs select compatible cores by capability; `interrupt/` requires `has_ext_int`.
+- [Core adapters](lua/cp_test/cores/) implement the [cp_test.core interface](lua/cp_test/system.lua)
+  and use `lv.sc_module` to expose capabilities, ports, and `boot(entry)`.
+- [cp_test.platform](lua/cp_test/platform.lua) defines the memory layout and reset duration in cycles.
+- [cp_test.system](lua/cp_test/system.lua) builds memory, UART, and an optional CLINT, wires
+  the core, and runs an ELF.
+- Each program directory owns its sources, runner, and checker tests. Reusable
+  Lua checkers live under `lua/cp_test/`. Programs select cores by capability.
+  For example, `interrupt/` requires `has_ext_int`.
 - `runtime/`: the bare-metal C runtime library, with startup, platform linking,
   UART `printf`/`vprintf`, and nanolibc string functions. Each ISA is compiled once
   and shared by its C test programs.
-- `coremark/` and `dhrystone/` are independent benchmark programs;
-  `benchmark/` supplies only their measurement mailbox, linker fragment, and checker.
+- `coremark/` and `dhrystone/` share the mailbox and linker fragment in `benchmark/`
+  and the [benchmark checker](lua/cp_test/benchmark/check.lua).
 - `runtime_test.lua` checks the shared execution lifecycle using synthetic programs.
 
 The [bare-metal and FreeRTOS suite](../baremetal-freertos/README.md) shares these
 core adapters and `system:run`. To use another board layout, pass a third argument
-to `require("cp.system")(name, core_module, platform)` with `ram_base`, `ram_size`,
+to `require("cp_test.system")(name, core_module, platform)` with `ram_base`, `ram_size`,
 and `serial_base`. Optional fields are `clock_ns` (default 10), `reset_cycles`
-(default 5), and `clint_base`. Without a layout, the system uses `cp.platform`.
+(default 5), and `clint_base`. Without a layout, the system uses `cp_test.platform`.
 
 ## Add a core
 
-1. Copy [a core adapter](cores/simtix/scalar_core.lua) into `cores/<namespace>/<name>.lua` and
-   wrap its native lv model. Set `isa`, `num_mem_ports`, `has_ext_int`, `has_sw_int`,
-   `has_timer_int`, and `has_reset`.
+1. Copy [a core adapter](lua/cp_test/cores/simtix/scalar_core.lua) into
+   `lua/cp_test/cores/<scope>/<name>.lua` and wrap its native lv model.
+   Set `isa`, `num_mem_ports`, `has_ext_int`, `has_sw_int`, `has_timer_int`,
+   and `has_reset`.
 2. Implement `clock`, `boot(entry)`, and either `mem_target` or
    `imem_target`/`dmem_target`. These port properties accept memory targets.
    Expose supported `ext_int`, `sw_int`, and `timer_int` inputs as `sc.BoolIn` ports;
@@ -88,17 +91,20 @@ and `serial_base`. Optional fields are `clock_ns` (default 10), `reset_cycles`
    `boot(entry)` prepares the entry point or trampoline without advancing
    simulation or driving reset. It runs before the reset interval, so preparation
    must survive that reset. The run's cycle budget starts after boot completes.
-3. Xmake discovers `cores/**/*.lua` and registers the compatible cases for each
-   adapter. Keep this directory limited to `cp.core` adapters; put helpers outside
+3. Xmake discovers `lua/cp_test/cores/**/*.lua` and registers the compatible cases for each
+   adapter. Keep this directory limited to `cp_test.core` adapters; put helpers outside
    it. Each program's `accepts` predicate owns its ISA/capability requirements;
    discovery does not add support for a new ELF architecture automatically.
-   Rebuild and run with `--core <namespace>.<name>`.
+   Rebuild and run with `--core <scope>.<name>`. The harness resolves this
+   ID to `require("cp_test.cores.<scope>.<name>")`. Native types still come
+   from `require("<scope>")`. Keep these imports after the Xmake metadata
+   branch so the build can discover adapters without loading LV.
 
 ## Add a test program
 
 1. Add `<program>/` with sources and a `run.lua` supporting `-h` and `--core`.
    Follow [the ISA runner](riscv-test/run.lua) to find its ELF.
-2. Construct `require("cp.system")("test", args.core)`, then call
+2. Construct `require("cp_test.system")("test", args.core)`, then call
    `system:run(elf_path, check, options)`. The checker receives the system and
    elapsed cycles: return `nil` to continue, a truthy result to pass, or raise
    an error to fail. It can read memory or UART output.

@@ -2,6 +2,8 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local simple = require("simple")
+
 -- Testing a simple.PrintBuf
 local log_file = os.tmpname()
 local dut = simple.PrintBuf("print_buf", 1024, log_file)

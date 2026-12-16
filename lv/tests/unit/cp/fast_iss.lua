@@ -1,6 +1,11 @@
 -- SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
 -- SPDX-License-Identifier: Apache-2.0
 
+local cp = require("cp")
+local dbg = require("dbg")
+local nic = require("nic")
+local sc = require("sc")
+
 -- cp.FastISS runs a known program from private code and data memories and
 -- marks its progress in a shared one. Each case is one process, selected by
 -- flags such as --q 4 or --irq (see lv/tests/xmake.lua). Exact timestamps of

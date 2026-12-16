@@ -5,6 +5,7 @@
 target("softfloat", function()
   add_rules("build.no-coverage")
   set_kind("static")
+  add_cflags("-fPIC")
   on_load(function(target)
     -- The pinned upstream source lists select the FAST_INT64 implementation.
     local recipe =
@@ -56,6 +57,7 @@ add_requires("pkgconfig::perfetto", { alias = "perfetto", system = true })
 if is_plat("linux") then add_requires("pkgconfig::json-c", { alias = "json-c", system = true }) end
 
 target("dramsys", function()
+  add_cxxflags("-fPIC")
   add_rules("build.no-coverage")
   set_kind("static")
   add_files("DRAMSys/src/DRAMSys/**.cpp")
@@ -83,7 +85,7 @@ end)
 
 target("systemc", function()
   add_rules("build.no-coverage")
-  set_kind("static")
+  set_kind("shared")
   add_files("systemc/src/**.cpp")
   remove_files("systemc/src/sysc/datatypes/int/sc_int32_mask.cpp")
   add_files("systemc/src/sysc/packages/qt/qt.c")
@@ -105,15 +107,21 @@ target("systemc", function()
   )
   -- Upstream uses preprocessed assembly despite the lowercase .s extension.
   on_config(function(target)
+    -- Bind calls within the shared kernel locally on ELF.
+    if target:is_plat("linux") and target:has_tool("cxx", "gcc", "gxx") then
+      target:add("cxxflags", "-fno-semantic-interposition", { force = true })
+      target:add("shflags", "-Wl,-Bsymbolic-functions", { force = true })
+    end
     local cc, toolname = target:tool("cc")
     target:set("toolset", "as", toolname .. "@" .. cc)
   end)
   add_asflags("-xassembler-with-cpp", { force = true })
   if is_plat("macosx") then
-    add_ldflags(
+    add_shflags(
+      "-Wl,-U,_sc_main",
       "-Wl,-U,___sanitizer_start_switch_fiber",
       "-Wl,-U,___sanitizer_finish_switch_fiber",
-      { public = true }
+      { force = true }
     )
   end
 end)
@@ -121,6 +129,7 @@ end)
 target("fmt", function()
   add_rules("build.no-coverage")
   set_kind("static")
+  add_cxxflags("-fPIC")
   add_files("fmt/src/format.cc", "fmt/src/os.cc")
   add_sysincludedirs("fmt/include", { public = true })
 end)
@@ -160,6 +169,7 @@ end)
 if is_plat("linux") then
   -- Built from the pinned sources directly instead of upstream's meson recipe.
   target("libvfio-user", function()
+    add_cflags("-fPIC")
     add_rules("build.no-coverage")
     set_kind("static")
     set_languages("gnu99")

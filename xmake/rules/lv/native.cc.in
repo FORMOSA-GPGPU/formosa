@@ -1,0 +1,10 @@
+// SPDX-FileCopyrightText: 2026 CASLab, National Cheng Kung University
+//
+// SPDX-License-Identifier: Apache-2.0
+
+#include <liblv/binding.h>
+
+extern "C" int luaopen_${LV_SCOPE}_native(lua_State *L) {
+  return sol::stack::push(
+      L, lv::NativeBindingScopes()["${LV_SCOPE}"].get<sol::table>());
+}

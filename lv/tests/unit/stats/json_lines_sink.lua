@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local sc = require("sc")
+local simple = require("simple")
+local stats = require("stats")
+
 -- stats.JsonLinesSink writes a header with the period in cycles and each
 -- output as JSON strings, then one row per interval from its first cycle, and
 -- drops the intervals in which no statistic of its gate patterns moved.

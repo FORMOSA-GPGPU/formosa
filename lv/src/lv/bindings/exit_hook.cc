@@ -21,9 +21,9 @@ void handle_exit_signal(int) {
 }
 }  // namespace
 
-LV_MODULE(lv)
+LV_SCOPE(lv)
     .init([] {
-      // Destroy the callback before the Lua runtime created by ModuleBuilder.
+      // Destroy the callback before the Lua runtime created by ScopeBuilder.
       ExitHook();
       std::signal(SIGINT, handle_exit_signal);
       std::signal(SIGTERM, handle_exit_signal);

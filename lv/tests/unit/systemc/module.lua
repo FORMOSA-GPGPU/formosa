@@ -2,6 +2,7 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local simple = require("simple")
 local sc_module = require("lv.sc_module")
 
 ---@class test.ChildModule

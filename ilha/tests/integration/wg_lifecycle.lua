@@ -2,6 +2,11 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local ilha = require("ilha")
+local sc = require("sc")
+local simple = require("simple")
+local simtix = require("simtix")
+
 -- Exercise concurrent work-group dispatch, barrier release, and completion
 -- backpressure through the real WG initializer and the core named by the
 -- first argument.
@@ -36,11 +41,13 @@ local cores = {
     subcore:lsu_init(function(name) return simtix.SimpleLsu(name, arch) end)
     subcore:arbitrator_init(function(name) return simtix.SimpleArbitrator(name, arch) end)
     subcore.dmem = dmem.port
-    return core
+    return core, dmem
   end,
 }
-local core = assert(cores[core_kind], "unknown core kind: " .. tostring(core_kind))()
+-- SystemC socket bindings do not keep their Lua owners alive.
+local core, dmem = assert(cores[core_kind], "unknown core kind: " .. tostring(core_kind))()
 
+collectgarbage("collect")
 core.clock = clock
 imem.clock = clock
 initiator.clock = clock
