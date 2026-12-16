@@ -48,6 +48,10 @@ local SystemConfig = {
     -- Each work group's stay in a resident slot of an SM, and each run of time
     -- in which an SM's core has an active warp.
     wg_slots = true,
+    -- Statistics of the reads and writes that leave each pipelined SM's data
+    -- cache and that reach DRAM, by memory region, for stats to sample; false
+    -- keeps their monitors off the links.
+    traffic = false,
     -- Interval counter tracks. false also disables sampling from an earlier override.
     ---@type false|stats.Sampler.Param
     stats = false,
@@ -155,6 +159,23 @@ function SystemConfig:global_alloc_base(address_map)
     * map.per_thread_stack_size
   local align = map.global_alloc_align
   return math.ceil((map.stack_base + stacks) / align) * align
+end
+
+--- Device-address regions whose memory traffic is counted apart: the
+--- work-group stacks and the global allocations after them.
+---@param address_map? ilha.addr_map Address map that places them; ilha.addr_map by default
+---@return {name: string, addr: integer, size: integer}[]
+function SystemConfig:memory_regions(address_map)
+  local map = address_map or addr
+  local global_alloc_base = self:global_alloc_base(map)
+  return {
+    { name = "stack", addr = map.stack_base, size = global_alloc_base - map.stack_base },
+    {
+      name = "global",
+      addr = global_alloc_base,
+      size = map.global_mem_base + map.global_mem_size - global_alloc_base,
+    },
+  }
 end
 
 --- Regions for the SM D-caches, in system addresses.

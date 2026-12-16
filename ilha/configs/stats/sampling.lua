@@ -6,6 +6,8 @@
 -- use their time and the memory system, sampled every 1000 cycles.
 return {
   trace = {
+    -- The traffic monitors behind each SM's data cache and in front of DRAM.
+    traffic = true,
     stats = {
       period_cycles = 1000,
       select = {
@@ -23,6 +25,22 @@ return {
         "SM*.DCache.total_misses",
         "L2Cache.hit_rate",
         "L2Cache.total_misses",
+        -- What leaves each SM's data cache and what reaches DRAM, in total and
+        -- by memory region, what the subcores move to and from the local
+        -- memory, and DRAM's traffic in cycles of its peak bandwidth.
+        "SM*.DCacheTraffic.**.read_bytes",
+        "SM*.DCacheTraffic.**.write_bytes",
+        "SM*.DCacheTraffic.**.avg_read_latency",
+        "SM*.DCacheTraffic.**.read_latency",
+        "SM*.LocalMemTraffic.read_bytes",
+        "SM*.LocalMemTraffic.write_bytes",
+        "SM*.LocalMemTraffic.avg_read_latency",
+        "SM*.LocalMemTraffic.read_latency",
+        "DRAMTraffic.**.read_bytes",
+        "DRAMTraffic.**.write_bytes",
+        "DRAMTraffic.**.avg_read_latency",
+        "DRAMTraffic.**.read_latency",
+        "DRAMTraffic.*peak_bandwidth_cycles",
       },
     },
   },

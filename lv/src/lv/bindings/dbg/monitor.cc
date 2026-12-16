@@ -72,8 +72,11 @@ LV_BINDING(dbg, Monitor)
           return std::make_shared<Monitor>(name);
         },
         lv::params("name"), lv::doc("Create a TLM transaction monitor"))
-    .property("from", &Monitor::from, lv::doc("Incoming TLM target socket"))
+    .property("from", &Monitor::from,
+              lv::doc("Incoming TLM target socket; each initiator bound to it "
+                      "opens a link"))
     .property("to", &Monitor::to, &Monitor::set_to,
-              lv::doc("Outgoing TLM target"));
+              lv::doc("Outgoing TLM target of the next link, in the order the "
+                      "initiators bound to from"));
 
 }  // namespace dbg

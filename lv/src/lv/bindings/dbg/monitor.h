@@ -8,7 +8,6 @@
 
 #include <systemc.h>
 #include <tlm.h>
-#include <tlm_utils/simple_target_socket.h>
 
 #include <optional>
 
@@ -30,19 +29,20 @@ class Monitor : public sc_module {
   explicit Monitor(const sc_module_name &name);
 
   /** @brief Return the incoming socket that initiators bind to. */
-  tlm_utils::simple_target_socket<PassThrough> *from() { return &link_.from; }
+  PassThrough::TargetSocket *from() { return &link_.from; }
 
   /**
-   * @brief Bind the outgoing socket to a target.
+   * @brief Close the next link with a target.
    *
-   * @param target Target socket that receives the passed-on calls.
+   * @param target Target socket that receives the calls of the initiator
+   *     bound to `from` in the same order.
    */
   void set_to(Target *target) { link_.bind(target); }
 
   /**
-   * @brief Return the target given to set_to().
+   * @brief Return the first target given to set_to().
    *
-   * @return The bound target, or nullptr before set_to().
+   * @return The first bound target, or nullptr before set_to().
    */
   Target *to() const { return link_.target(); }
 

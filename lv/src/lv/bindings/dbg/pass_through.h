@@ -9,23 +9,29 @@
 #include <liblv/log.h>
 #include <systemc.h>
 #include <tlm.h>
-#include <tlm_utils/simple_initiator_socket.h>
-#include <tlm_utils/simple_target_socket.h>
+#include <tlm_utils/multi_passthrough_initiator_socket.h>
+#include <tlm_utils/multi_passthrough_target_socket.h>
 
 #include <functional>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace dbg {
 
 /**
- * @brief Transparent TLM link for observers.
+ * @brief Transparent TLM links for observers.
+ *
+ * Each initiator bound to `from` opens a link, which the target given to
+ * bind() in the same order closes: the n-th initiator reaches the n-th target,
+ * and responses return the same way. One link is the usual case; several
+ * observe an entry that several initiators share, such as a banked memory's.
  *
  * Every call is forwarded in the caller's context and its status returned
  * unchanged; the module has no process, so inserting it adds no delta cycle
  * and no simulated time.
  *
- * The observer sees what crosses the link: each call with the phase it
+ * The observer sees what crosses the links: each call with the phase it
  * carries, then a TLM_UPDATED or TLM_COMPLETED return. A phase only implied,
  * by a later phase or by TLM_COMPLETED, is not reported.
  *
@@ -37,14 +43,16 @@ namespace dbg {
  *   that reports the current simulation time reports it early.
  * - A DMI request is refused, so the initiator falls back to transactions:
  *   its data stays correct but its timing differs from the unobserved link.
- *   DMI invalidations are not passed back; no grant crosses this link, so
- *   none of them concerns a grant obtained through it.
+ *   DMI invalidations are not passed back; no grant crosses these links, so
+ *   none of them concerns a grant obtained through them.
  */
 class PassThrough : public sc_module {
  public:
+  /** @brief Incoming socket type, which initiators bind to. */
+  using TargetSocket = tlm_utils::multi_passthrough_target_socket<PassThrough>;
   /** @brief Target socket type that the outgoing socket binds to. */
-  using Target =
-      tlm_utils::simple_initiator_socket<PassThrough>::base_target_socket_type;
+  using Target = tlm_utils::multi_passthrough_initiator_socket<
+      PassThrough>::base_target_socket_type;
 
   /**
    * @brief Callback invoked for each call and each non-TLM_ACCEPTED return.
@@ -63,11 +71,11 @@ class PassThrough : public sc_module {
                          std::optional<tlm::tlm_sync_enum>, const sc_time &at)>;
 
   /**
-   * @brief Create a link that reports to an observer.
+   * @brief Create links that report to an observer.
    *
    * @param name Module name.
    * @param observer Callback invoked for each call and each non-TLM_ACCEPTED
-   *     return that crosses the link.
+   *     return that crosses a link.
    */
   PassThrough(const sc_module_name &name, Observer observer)
       : sc_module(name),
@@ -82,52 +90,63 @@ class PassThrough : public sc_module {
   }
 
   /**
-   * @brief Bind the outgoing socket to a target.
+   * @brief Close the next link with a target.
    *
-   * @param target Target socket that receives the passed-on calls.
+   * @param target Target socket that receives the calls of the initiator
+   *     bound to `from` in the same order.
    */
   void bind(Target *target) {
-    target_ = target;
-    to.bind(*target_);
+    targets_.push_back(target);
+    to.bind(*target);
   }
 
   /**
-   * @brief Return the target given to bind().
+   * @brief Return the first target given to bind().
    *
-   * @return The bound target, or nullptr before bind().
+   * @return The first bound target, or nullptr before bind().
    */
-  Target *target() const { return target_; }
+  Target *target() const {
+    return targets_.empty() ? nullptr : targets_.front();
+  }
 
-  /** @brief Incoming socket that initiators bind to. */
-  tlm_utils::simple_target_socket<PassThrough> from;
-  /** @brief Outgoing socket, bound to the target by bind(). */
-  tlm_utils::simple_initiator_socket<PassThrough> to;
+  /** @brief Incoming socket that initiators bind to, one per link. */
+  TargetSocket from;
+  /** @brief Outgoing socket, bound to one target per link by bind(). */
+  tlm_utils::multi_passthrough_initiator_socket<PassThrough> to;
 
  private:
-  tlm::tlm_sync_enum nb_transport_fw(tlm::tlm_generic_payload &trans,
+  void end_of_elaboration() override {
+    if (from.size() != to.size()) {
+      LV_FATAL("{}: {} initiators but {} targets; each link needs one of each",
+               name(), from.size(), to.size());
+    }
+  }
+
+  tlm::tlm_sync_enum nb_transport_fw(int link, tlm::tlm_generic_payload &trans,
                                      tlm::tlm_phase &phase, sc_time &delay) {
     return Pass(trans, phase, delay, [&] {
-      return to->nb_transport_fw(trans, phase, delay);
+      return to[link]->nb_transport_fw(trans, phase, delay);
     });
   }
 
-  tlm::tlm_sync_enum nb_transport_bw(tlm::tlm_generic_payload &trans,
+  tlm::tlm_sync_enum nb_transport_bw(int link, tlm::tlm_generic_payload &trans,
                                      tlm::tlm_phase &phase, sc_time &delay) {
     return Pass(trans, phase, delay, [&] {
-      return from->nb_transport_bw(trans, phase, delay);
+      return from[link]->nb_transport_bw(trans, phase, delay);
     });
   }
 
-  void b_transport(tlm::tlm_generic_payload &trans, sc_time &delay) {
+  void b_transport(int link, tlm::tlm_generic_payload &trans, sc_time &delay) {
     Report(trans, tlm::BEGIN_REQ, std::nullopt, delay);
     const bool managed = trans.has_mm();
     if (managed) trans.acquire();
-    to->b_transport(trans, delay);
+    to[link]->b_transport(trans, delay);
     Report(trans, tlm::BEGIN_REQ, tlm::TLM_COMPLETED, delay);
     if (managed) trans.release();
   }
 
-  bool get_direct_mem_ptr(tlm::tlm_generic_payload &trans, tlm::tlm_dmi &) {
+  bool get_direct_mem_ptr(int, tlm::tlm_generic_payload &trans,
+                          tlm::tlm_dmi &) {
     if (!warned_dmi_) {
       warned_dmi_ = true;
       LV_WARNING(
@@ -139,15 +158,15 @@ class PassThrough : public sc_module {
     return false;
   }
 
-  unsigned int transport_dbg(tlm::tlm_generic_payload &trans) {
-    return to->transport_dbg(trans);
+  unsigned int transport_dbg(int link, tlm::tlm_generic_payload &trans) {
+    return to[link]->transport_dbg(trans);
   }
 
   /**
    * @brief Report one transport call and pass it on.
    *
    * Reports the called phase before passing the call on, so a call the
-   * receiver makes back through this link is reported after it, then a
+   * receiver makes back through the link is reported after it, then a
    * TLM_UPDATED or TLM_COMPLETED return. A managed payload is held across the
    * call because the receiver may release it before returning.
    *
@@ -190,7 +209,7 @@ class PassThrough : public sc_module {
   }
 
   Observer observer_;
-  Target *target_ = nullptr;
+  std::vector<Target *> targets_;
   bool warned_delay_ = false;
   bool warned_dmi_ = false;
 };

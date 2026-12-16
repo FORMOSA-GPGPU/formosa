@@ -52,6 +52,7 @@ local sc = require("sc")
 ---@field protected _l2cache simtix.Cache
 ---@field protected _gmem simple.Memory
 ---@field protected _dram dramsys.DRAMSys
+---@field protected _dram_traffic dbg.TrafficMonitor|nil In front of DRAM with system.trace.traffic.
 ---@field protected _fab_sys nic.XBar
 ---@field protected _sc_module sc.Module
 ---@field stats stats.Group
@@ -404,7 +405,30 @@ function System.new(name, config, opts)
   self._fab_sys.mem_side[1].target = self._gmem.port
   self._fab_sys.mem_side[2].target = self._l2cache.port
   self._l2cache.target = self._aligner.from
-  self._aligner.to = self._dram.port
+  if system.trace.traffic then
+    local dbg = require("dbg")
+    -- What reaches DRAM, by memory region; DRAM sees DDR addresses from
+    -- global_mem_base on.
+    local ranges = {}
+    for _, region in ipairs(system:memory_regions(addr)) do
+      assert(
+        region.addr >= addr.global_mem_base
+          and region.addr + region.size <= addr.global_mem_base + addr.global_mem_size,
+        "memory region " .. region.name .. " is outside DDR"
+      )
+      table.insert(ranges, {
+        name = region.name,
+        addr = region.addr - addr.global_mem_base,
+        size = region.size,
+      })
+    end
+    self._dram_traffic = dbg.TrafficMonitor("DRAMTraffic", { ranges = ranges })
+    self._dram_traffic.clock = self._clock
+    self._aligner.to = self._dram_traffic.from
+    self._dram_traffic.to = self._dram.port
+  else
+    self._aligner.to = self._dram.port
+  end
   self._gmem.clock = self._clock
   self._l2cache.clock = self._clock
 
@@ -414,6 +438,31 @@ function System.new(name, config, opts)
     self.stats:add_sub_group(sm.stats)
   end
   self.stats:add_sub_group(self._l2cache.stats)
+  if self._dram_traffic then
+    local traffic = self._dram_traffic.stats
+    -- DRAM's traffic in the system cycles its peak bandwidth takes to move it.
+    local peak_bytes_per_cycle = self._dram.max_bandwidth * system.clock_period_ns * 1e-9
+    local function peak_bandwidth_cycles(name, bytes, what)
+      traffic:add_real_formula(
+        name,
+        "System cycles that DRAM's peak bandwidth takes to move "
+          .. what
+          .. " by the responses that took effect on its link; divided by an"
+          .. " interval's cycles, their throughput as a share of the peak, not"
+          .. " the bus's use",
+        bytes / peak_bytes_per_cycle
+      )
+    end
+    local read_bytes, write_bytes = traffic:get("read_bytes"), traffic:get("write_bytes")
+    peak_bandwidth_cycles("read_peak_bandwidth_cycles", read_bytes, "the bytes read")
+    peak_bandwidth_cycles("write_peak_bandwidth_cycles", write_bytes, "the bytes written")
+    peak_bandwidth_cycles(
+      "peak_bandwidth_cycles",
+      read_bytes + write_bytes,
+      "the bytes read and written"
+    )
+    self.stats:add_sub_group(traffic)
+  end
 
   if system.trace.stats then
     local trace = require("trace")

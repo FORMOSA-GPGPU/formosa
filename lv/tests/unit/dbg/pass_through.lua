@@ -5,14 +5,19 @@
 local dbg = require("dbg")
 local sc = require("sc")
 
--- dbg.Monitor and dbg.AccessWatcher pass every transport call on through
--- dbg::PassThrough. Each sits between the endpoints of a dbg.PassThroughTester
--- on every path its target can answer on, and the tester checks that calls,
--- statuses, phases and annotated delays cross the component unchanged, that no
--- call or return moves a transaction's effective time back, that b_transport
--- takes no simulated time, and that a DMI request is refused before it reaches
--- the target. The write's delay exceeds the response latency, so a response
--- that ignored it would come before the request's effective time.
+-- dbg.Monitor, dbg.AccessWatcher and dbg.TrafficMonitor pass every transport
+-- call on through dbg::PassThrough. Each sits between the endpoints of a
+-- dbg.PassThroughTester on every path its target can answer on, and the tester
+-- checks that calls, statuses, phases and annotated delays cross the component
+-- unchanged, that no call or return moves a transaction's effective time back,
+-- that b_transport takes no simulated time, and that a DMI request is refused
+-- before it reaches the target. The write's delay exceeds the response
+-- latency, so a response that ignored it would come before the request's
+-- effective time. One more instance of each component carries a link for
+-- every path at once, so each tester also checks that its link reaches its
+-- own target and that responses come back on it.
+
+local clock = sc.clock("clock", sc.time(1, sc.time_unit.NS))
 
 local components = {
   { name = "monitor", make = function(name) return dbg.Monitor(name) end },
@@ -23,6 +28,15 @@ local components = {
         watch = { { addr = 0, size = 0x1000 } },
         on_write = function() end,
       })
+    end,
+  },
+  {
+    name = "traffic_monitor",
+    make = function(name)
+      local monitor =
+        dbg.TrafficMonitor(name, { ranges = { { name = "low", addr = 0, size = 0x20 } } })
+      monitor.clock = clock
+      return monitor
     end,
   },
 }
@@ -50,6 +64,22 @@ for _, component in ipairs(components) do
     tester.to = dut.from
     dut.to = tester.from
     cases[#cases + 1] = { name = name, path = path, tester = tester, dut = dut }
+  end
+  -- The n-th initiator bound to from reaches the n-th target given to to.
+  local shared = component.make(component.name .. "_links")
+  local testers = {}
+  for i, path in ipairs(paths) do
+    local param = { mode = path.mode }
+    for key, value in pairs(path.param) do
+      param[key] = value
+    end
+    local name = component.name .. "_links_" .. path.mode
+    testers[i] = dbg.PassThroughTester(name .. "_tester", param)
+    testers[i].to = shared.from
+    cases[#cases + 1] = { name = name, path = path, tester = testers[i], dut = shared }
+  end
+  for _, tester in ipairs(testers) do
+    shared.to = tester.from
   end
 end
 

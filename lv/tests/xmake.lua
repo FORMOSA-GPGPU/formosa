@@ -135,6 +135,26 @@ target("lv-stats-sampler-test", function()
   end
 end)
 
+-- dbg::TrafficMonitor checks that its Lua tests cannot make: allocations once
+-- requests in flight peak, a coarse time resolution, the sampling interval of
+-- a delayed response, and a transaction crossing two of its links.
+target("lv-traffic-monitor-test", function()
+  set_kind("binary")
+  add_files("unit/traffic_monitor_test.cc")
+  add_includedirs("$(projectdir)")
+  add_deps("lv.lua_package", { inherit = false })
+  add_deps("liblv")
+  for _, scenario in ipairs({ "allocations", "coarse", "boundary" }) do
+    add_tests(scenario, { runargs = { scenario }, run_timeout = 30000 })
+  end
+  add_tests("series", {
+    runargs = { "series" },
+    pass_outputs = ".*request 0x40 arrived while its payload is still in flight across this "
+      .. "monitor; a transaction may cross only one of a monitor's links.*Pass!.*",
+    run_timeout = 30000,
+  })
+end)
+
 target("lv-address-router-test", function()
   set_kind("binary")
   add_files(

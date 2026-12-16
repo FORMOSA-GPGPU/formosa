@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <DRAMSys/DRAMSys.h>
+#include <DRAMSys/configuration/memspec/MemSpec.h>
 #include <liblv/binding.h>
 #include <sys/mman.h>
 #include <systemc.h>
@@ -75,6 +76,17 @@ std::shared_ptr<DRAMSys::DRAMSys> make_dramsys(
     const char *name, const DRAMSys::Config::Configuration &config) {
   return std::make_shared<BackedDRAMSys>(name, config);
 }
+
+// The peak that DRAMSys's controllers report per channel, where an HBM
+// pseudo-channel moves data alongside the others and other ranks share their
+// channel's data bus, over every channel.
+double max_bandwidth(const DRAMSys::DRAMSys &dram) {
+  const DRAMSys::MemSpec &memspec = dram.getMemSpec();
+  double channel = memspec.getMaxBandwidth();
+  if (memspec.pseudoChannelMode())
+    channel *= static_cast<double>(memspec.ranksPerChannel);
+  return channel * static_cast<double>(memspec.numberOfChannels);
+}
 }  // namespace
 
 LV_SCOPE(dramsys).constant("RESOURCE_DIR", resource_directory(),
@@ -94,4 +106,7 @@ LV_BINDING_WITH_NAME(dramsys, DRAMSys::DRAMSys, "DRAMSys")
         },
         lv::params("name", "param"),
         lv::doc("Create a DRAMSys memory system from a configuration table"))
-    .property("port", &DRAMSys::DRAMSys::tSocket, lv::doc("TLM target socket"));
+    .property("port", &DRAMSys::DRAMSys::tSocket, lv::doc("TLM target socket"))
+    .property("max_bandwidth", &max_bandwidth,
+              lv::doc("Peak data bandwidth of the memory in bytes per second, "
+                      "over every channel"));

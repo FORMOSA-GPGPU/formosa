@@ -2,6 +2,7 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 
+local dbg = require("dbg")
 local ilha = require("ilha")
 local nic = require("nic")
 local simple = require("simple")
@@ -39,6 +40,8 @@ local BankedMemory = require("simtix.banked_memory")
 ---@field protected _dmem_xbars nic.Router[]
 ---@field protected _local_mem simtix.BankedMemory
 ---@field protected _mux simple.Mux
+---@field protected _dcache_traffic dbg.TrafficMonitor|nil Between the data cache and the mux with system.trace.traffic.
+---@field protected _local_mem_traffic dbg.TrafficMonitor|nil Between the subcores and the local memory with system.trace.traffic.
 ---@field protected _wg_init ilha.WGInitializer
 ---@field protected _core_info simple.ConstantTable
 ---@field protected _stack_remap simtix.StackRemapTable
@@ -147,6 +150,11 @@ function PipelinedSM.new(name, options)
     num_froms = num_subcores,
     bank_line_size = dcache_param.block_size_bytes,
   })
+  if config.trace.traffic then
+    -- What the subcores read and write in the local memory, which has no
+    -- fixed regions; each subcore's link passes through this one monitor.
+    self._local_mem_traffic = dbg.TrafficMonitor("LocalMemTraffic", { ranges = {} })
+  end
 
   self._mux = simple.Mux("Mux", { fifo_size = 32 })
 
@@ -259,7 +267,14 @@ function PipelinedSM.new(name, options)
     -- before miss serialization. BankedCache muxes bank misses into one stream.
     local dmem_xbar = self._dmem_xbars[i]
     subcore.dmem = dmem_xbar.from
-    dmem_xbar.to[1].target = self._local_mem.port
+    local local_mem_traffic = self._local_mem_traffic
+    if local_mem_traffic then
+      -- The monitor's n-th incoming link continues to its n-th target.
+      dmem_xbar.to[1].target = local_mem_traffic.from
+      local_mem_traffic.to = self._local_mem.port
+    else
+      dmem_xbar.to[1].target = self._local_mem.port
+    end
     dmem_xbar.to[2].target = self._dcache.port
   end
 
@@ -271,9 +286,21 @@ function PipelinedSM.new(name, options)
   self.stats:add_sub_group(self._icache.stats)
   self.stats:add_sub_group(self._dcache.stats)
   self.stats:add_sub_group(self._local_mem.stats)
+  if self._local_mem_traffic then self.stats:add_sub_group(self._local_mem_traffic.stats) end
 
   self._icache.target = self._mux.from
-  self._dcache.target = self._mux.from
+  if config.trace.traffic then
+    -- What the data cache sends on, at SM addresses: misses, write-throughs,
+    -- writebacks and uncached accesses, by memory region.
+    self._dcache_traffic = dbg.TrafficMonitor("DCacheTraffic", {
+      ranges = config:memory_regions(addr),
+    })
+    self._dcache.target = self._dcache_traffic.from
+    self._dcache_traffic.to = self._mux.from
+    self.stats:add_sub_group(self._dcache_traffic.stats)
+  else
+    self._dcache.target = self._mux.from
+  end
   -- A warp exits only after the D-cache reports its write-through writes
   -- performed beyond it.
   self._dcache.write_ack_target = self._core.write_ack
@@ -288,6 +315,8 @@ function PipelinedSM:set_clock(clock)
   self._icache_controller.clock = clock
   self._dcache.clock = clock
   self._local_mem.clock = clock
+  if self._dcache_traffic then self._dcache_traffic.clock = clock end
+  if self._local_mem_traffic then self._local_mem_traffic.clock = clock end
 end
 
 function PipelinedSM:set_target(target) self._mux.to = target end

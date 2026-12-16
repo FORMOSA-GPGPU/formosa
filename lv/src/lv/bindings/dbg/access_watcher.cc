@@ -8,7 +8,6 @@
 #include <liblv/schema.h>
 #include <systemc.h>
 #include <tlm.h>
-#include <tlm_utils/simple_target_socket.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -86,19 +85,20 @@ class AccessWatcher : public sc_module {
   AccessWatcher(const sc_module_name &name, const Param &param);
 
   /** @brief Return the incoming socket that initiators bind to. */
-  tlm_utils::simple_target_socket<PassThrough> *from() { return &link_.from; }
+  PassThrough::TargetSocket *from() { return &link_.from; }
 
   /**
-   * @brief Bind the outgoing socket to a target.
+   * @brief Close the next link with a target.
    *
-   * @param target Target socket that receives the passed-on calls.
+   * @param target Target socket that receives the calls of the initiator
+   *     bound to `from` in the same order.
    */
   void set_to(Target *target) { link_.bind(target); }
 
   /**
-   * @brief Return the target given to set_to().
+   * @brief Return the first target given to set_to().
    *
-   * @return The bound target, or nullptr before set_to().
+   * @return The first bound target, or nullptr before set_to().
    */
   Target *to() const { return link_.target(); }
 
@@ -222,9 +222,11 @@ LV_BINDING(dbg, AccessWatcher)
         lv::doc("Create a transparent watcher that reports writes to watched "
                 "address ranges"))
     .property("from", &AccessWatcher::from,
-              lv::doc("Incoming TLM target socket"))
+              lv::doc("Incoming TLM target socket; each initiator bound to it "
+                      "opens a link"))
     .property("to", &AccessWatcher::to, &AccessWatcher::set_to,
-              lv::doc("Outgoing TLM target"));
+              lv::doc("Outgoing TLM target of the next link, in the order the "
+                      "initiators bound to from"));
 
 }  // namespace
 }  // namespace dbg

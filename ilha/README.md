@@ -223,7 +223,8 @@ the D-cache composite. The system-level classification switches above and the
 ## Sample statistics over time
 
 Pass `--system-config configs/stats/sampling.lua` for IPC, stall, memory and cache tracks
-every 1000 system clock cycles. A custom override can select other tracks.
+every 1000 system clock cycles. It also turns on `trace.traffic` for memory traffic tracks (see
+[Count memory traffic](#count-memory-traffic)). A custom override can select other tracks.
 
 ```lua
 return { trace = { stats = {
@@ -243,6 +244,60 @@ Sampling starts after reset. Each value is plotted at its interval start. Counte
 changes and formulas use those changes (IPC is retired instructions divided by active cycles).
 Formula tracks show the expression. Undefined ratios and intervals crossing a reset give NaN.
 An interval excludes its end, except the last includes activity through stop. Set `trace.stats = false` to disable sampling.
+
+### Count memory traffic
+
+No component's statistics count what crosses the memory links. With
+`system.trace.traffic = true`, a `dbg.TrafficMonitor` sits between each
+pipelined SM's `DCache` and its memory port, between its subcores and its
+`LocalMem`, and between the L2's block aligner and DRAM. Their statistics join
+the dump and can be sampled:
+
+| Group | Counts |
+|---|---|
+| `SM<n>.DCacheTraffic` | What the data cache sends on, at SM addresses: misses, write-throughs, writebacks and uncached accesses |
+| `SM<n>.LocalMemTraffic` | What the subcores read and write in the local memory, as their LSUs see it, waits for busy banks included; one monitor carries every subcore's link |
+| `DRAMTraffic` | What reaches DRAM, at addresses from `global_mem_base` on |
+
+Each monitor counts a read or write once its response takes effect, by its
+TLM command: an atomic, which carries a read command, counts as one read,
+while the local memory's banks count it as a read and a write. The data-cache
+and DRAM monitors count it in the memory region holding its address.
+`SystemConfig:memory_regions()` names the regions from `ilha.addr_map`:
+`stack`, the work-group stacks from `stack_base`, and `global`, the global
+allocations from `global_alloc_base` to the end of DDR; `other` counts the
+rest, such as the uncached DDR region and on-chip GMEM. The local memory has
+no fixed regions, so its monitor counts only in its own group. Each region's
+group, and the monitor's group for all of them together, has:
+
+| Statistic | Value | Sampled over an interval |
+|---|---|---|
+| `reads`, `writes` | Completed transactions | Those completed in the interval |
+| `read_bytes`, `write_bytes` | Their bytes | Divided by the interval's cycles: bytes per cycle |
+| `read_latency_ps`, `write_latency_ps` | Sum of their times from request to response, in ps | — |
+| `read_latency`, `write_latency` | The same in system cycles | Divided by the interval's cycles: approaches the transactions in flight while they are short against the interval |
+| `avg_read_latency`, `avg_write_latency` | Average cycles from request to response | Average over those completed in the interval |
+
+A transaction counts when its response takes effect: when the response
+crosses the link, after any delay annotated on that call, in the interval that
+holds that time. A long transaction that crosses a boundary therefore adds its
+whole latency to the later interval, so a latency per cycle only approaches the
+transactions in flight; counting them exactly would take the sampler settling
+the time in flight at each boundary. An interval lasts `period_cycles` cycles,
+except the last, which ends when sampling stops.
+
+`DRAMTraffic.peak_bandwidth_cycles` divides the bytes read and written by the
+responses that took effect on DRAM's link by those that
+`dramsys.DRAMSys.max_bandwidth`, the memory's peak over every channel, moves
+per system cycle: the system cycles the peak bandwidth takes to move them.
+Divided by an interval's cycles, it gives their throughput as a share of the
+peak, which `read_peak_bandwidth_cycles` and `write_peak_bandwidth_cycles`
+split into reads and writes. It does not measure the bus's use, which bursts,
+refreshes and turnarounds raise.
+
+The monitors pass every call on unchanged and consume no simulated time; the
+HAL `trace-invariance` test checks that the other statistics stay identical.
+With `trace.traffic = false`, the default, the monitors are not on the links.
 
 ## Keep software and hardware consistent
 
