@@ -180,6 +180,96 @@ local function test_normal_transport(fixture, label)
   end
 end
 
+local function stat(router, router_name, name)
+  local toml = router.stats:dump_toml()
+  local pattern = "%[" .. router_name .. "%." .. name .. "%][^%[]-\nval = ([^\n]+)"
+  return tonumber((assert(toml:match(pattern), name)))
+end
+
+---@param name string
+---@param fifo_size integer bank request FIFO depth
+---@param num_initiators integer
+---@param num_delayed integer initiators routed through two Muxes (later delta, same cycle)
+local function make_stats_fixture(name, fifo_size, num_initiators, num_delayed)
+  local router = nic.BankingRouter(name, {
+    num_froms = num_initiators,
+    total_size = 1024,
+    num_tos = NUM_BANKS,
+    bank_line_size = LINE,
+  })
+  -- Bindings do not keep Lua objects alive; the closures hold this table.
+  local fixture = { router = router, initiators = {}, modules = {} }
+  local initiators = fixture.initiators
+  for i = 1, num_initiators do
+    local initiator = simple.Initiator(name .. "_initiator" .. i)
+    initiator.clock = clock
+    if i <= num_delayed then
+      local first = simple.Mux(name .. "_mux_a" .. i, { fifo_size = 4 })
+      local second = simple.Mux(name .. "_mux_b" .. i, { fifo_size = 4 })
+      initiator.target = first.from
+      first.to = second.from
+      second.to = router.from
+      table.insert(fixture.modules, first)
+      table.insert(fixture.modules, second)
+    else
+      initiator.target = router.from
+    end
+    initiators[i] = initiator
+  end
+  for i = 1, NUM_BANKS do
+    local memory =
+      simple.Memory(name .. "_bank" .. (i - 1), { size = 1024, latency = 2, fifo_size = fifo_size })
+    memory.clock = clock
+    router.to[i].target = memory.port
+    table.insert(fixture.modules, memory)
+  end
+
+  -- Issues one payload per initiator in the same cycle and waits for all.
+  local function issue(addrs, label)
+    local targets = {}
+    for i, initiator in ipairs(fixture.initiators) do
+      targets[i] = initiator:completed_count() + 1
+      initiator:add_payload({ addr = addrs[i], data = DATA[i] })
+    end
+    for i, initiator in ipairs(fixture.initiators) do
+      wait_completed(initiator, targets[i], label)
+    end
+  end
+
+  local function check(requests, conflicts, congestion, label)
+    local router_stat = function(stat_name) return stat(fixture.router, name, stat_name) end
+    assert(router_stat("requests") == requests, label .. ": requests")
+    assert(router_stat("bank_conflicts") == conflicts, label .. ": bank_conflicts")
+    assert(router_stat("bank_congestion") == congestion, label .. ": bank_congestion")
+  end
+
+  return issue, check
+end
+
+-- A deep bank FIFO accepts everything at once: conflicts without congestion,
+-- including when the second request arrives in a later delta.
+local function test_bank_conflicts()
+  local issue, check = make_stats_fixture("conflict_router", 4, 2, 1)
+  return function()
+    issue({ 0x000, 0x100 }, "same bank")
+    check(2, 1, 0, "same bank")
+    issue({ 0x000, 0x040 }, "different banks")
+    check(4, 1, 0, "different banks")
+  end
+end
+
+-- A bank holds one request in service and one in its FIFO; the third same-cycle
+-- request is accepted only after the first finishes.
+local function test_bank_congestion()
+  local issue, check = make_stats_fixture("congestion_router", 1, 3, 0)
+  return function()
+    issue({ 0x000, 0x100, 0x200 }, "three to one bank")
+    check(3, 2, 1, "three to one bank")
+  end
+end
+
+local run_bank_conflicts = test_bank_conflicts()
+local run_bank_congestion = test_bank_congestion()
 local local_addr = make_fixture("local", false)
 local preserved = make_fixture("preserve", true)
 
@@ -190,5 +280,7 @@ test_transport_dbg(local_addr, "bank-local")
 test_transport_dbg(preserved, "preserve")
 test_normal_transport(local_addr, "bank-local")
 test_normal_transport(preserved, "preserve")
+run_bank_conflicts()
+run_bank_congestion()
 
 print("Pass!")

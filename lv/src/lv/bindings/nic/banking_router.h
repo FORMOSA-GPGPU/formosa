@@ -7,6 +7,7 @@
 #pragma once
 
 #include <liblv/schema.h>
+#include <liblv/statistics.h>
 #include <systemc.h>
 #include <tlm.h>
 #include <tlm_utils/multi_passthrough_initiator_socket.h>
@@ -61,6 +62,7 @@ class BankingRouter : public sc_module {
 
   uint64_t num_banks() const { return num_banks_; }
   uint64_t total_size() const { return total_size_; }
+  lv::stats::Group stats() const { return stats_; }
 
  private:
   IndexedBindingProxy to_bindings_;
@@ -69,6 +71,7 @@ class BankingRouter : public sc_module {
     uint64_t m_id;
     uint64_t s_id;
     uint64_t orig_addr;
+    sc_core::sc_time arrival;
   };
 
   uint64_t total_size_;
@@ -84,6 +87,31 @@ class BankingRouter : public sc_module {
       req_q_;
   std::vector<std::unique_ptr<tlm::tlm_fifo<tlm::tlm_generic_payload *>>>
       resp_q_;
+
+  // Per bank: arrival time of the latest request.
+  std::vector<sc_core::sc_time> last_arrival_;
+
+  struct Stats : lv::stats::Group {
+    Metric requests;
+    Metric bank_conflicts;
+    Metric bank_congestion;
+    Formula<Real> bank_conflict_ratio;
+
+    explicit Stats(const char *name)
+        : Group(name),
+          LV_STAT(requests,
+                  "Requests routed to a bank, counted at BEGIN_REQ arrival"),
+          LV_STAT(bank_conflicts,
+                  "Requests whose BEGIN_REQ arrived at the same simulation "
+                  "time as an earlier request to the same bank"),
+          LV_STAT(bank_congestion,
+                  "Requests that a bank accepted (END_REQ) later than their "
+                  "BEGIN_REQ arrival, including router queuing; may also "
+                  "count in bank_conflicts"),
+          LV_STAT(bank_conflict_ratio, "bank_conflicts / requests") {
+      bank_conflict_ratio = bank_conflicts / requests;
+    }
+  } mutable stats_;
 
   /* Map to route responses back to the correct master index */
   std::unordered_map<tlm::tlm_generic_payload *, from_to_info_t> trans_mas_sla_;

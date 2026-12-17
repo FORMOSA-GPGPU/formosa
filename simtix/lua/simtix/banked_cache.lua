@@ -175,6 +175,7 @@ function BankedCache.new(name, param)
   })
 
   self.stats = stats.Group(name)
+  self.stats:add_sub_group(self._router.stats)
 
   local bank_param = make_bank_param(param, bank_size, block_size, set_index_shift)
   self._banks = {}

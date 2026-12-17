@@ -23,7 +23,9 @@ BankingRouter::BankingRouter(const sc_core::sc_module_name &name,
       bank_line_size_(param.bank_line_size),
       preserve_original_address_(param.preserve_original_address),
       peq_fw_("peq_fw"),
-      peq_bw_("peq_bw") {
+      peq_bw_("peq_bw"),
+      last_arrival_(param.num_tos, sc_core::sc_max_time()),
+      stats_(name) {
   if (num_banks_ == 0) {
     lv::Fatal("BankingRouter requires at least one bank");
   }
@@ -70,10 +72,17 @@ tlm::tlm_sync_enum BankingRouter::nb_transport_fw(
     int m_id, tlm::tlm_generic_payload &trans, tlm::tlm_phase &phase,
     sc_core::sc_time &delay) {
   switch (phase) {
-    case tlm::BEGIN_REQ:
-      trans_mas_sla_[&trans] = {static_cast<uint64_t>(m_id), 0, 0};
+    case tlm::BEGIN_REQ: {
+      // Count at arrival so delta order and router queuing do not matter.
+      auto s_id = ToBankId(trans.get_address());
+      ++stats_.requests;
+      stats_.bank_conflicts += last_arrival_[s_id] == sc_time_stamp();
+      last_arrival_[s_id] = sc_time_stamp();
+      trans_mas_sla_[&trans] = {static_cast<uint64_t>(m_id), 0, 0,
+                                sc_time_stamp()};
       peq_fw_.notify(trans);
       return tlm::TLM_ACCEPTED;
+    }
     case tlm::END_RESP:
       resp_end_event_[m_id]->notify();
       return tlm::TLM_COMPLETED;
@@ -135,6 +144,7 @@ void BankingRouter::ForwardRequest(size_t s_id) {
     sc_time delay = SC_ZERO_TIME;
     to[s_id]->nb_transport_fw(*trans, phase, delay);
     wait(*req_end_event_[s_id]);
+    stats_.bank_congestion += sc_time_stamp() > trans_mas_sla_[trans].arrival;
     trans->release();
   }
 }
@@ -223,6 +233,7 @@ LV_BINDING(nic, BankingRouter)
         "to", &BankingRouter::get_to,
         lv::doc("1-based bank ports: to[index].target = socket; assign "
                 "each target once before sc.start. Replacing array elements "
-                "does not bind sockets"));
+                "does not bind sockets"))
+    .property("stats", &BankingRouter::stats, lv::doc("Statistics group"));
 
 }  // namespace nic

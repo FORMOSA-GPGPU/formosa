@@ -80,6 +80,7 @@ function BankedMemory.new(name, param)
   })
 
   self.stats = stats.Group(name)
+  self.stats:add_sub_group(self._router.stats)
 
   local bank_size = math.floor(size / num_banks)
   self._banks = {}
