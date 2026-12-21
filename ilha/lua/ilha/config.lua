@@ -254,7 +254,8 @@ end
 function SystemConfig:dma_param()
   return {
     fifo_size = 2,
-    block_size_bytes = self.cache_block_size,
+    port0_block_size_bytes = self.cache_block_size,
+    port1_block_size_bytes = self.cache_block_size,
     max_outstanding = 32,
     pftrace = self.trace.dma,
   }

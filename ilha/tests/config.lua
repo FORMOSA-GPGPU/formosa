@@ -122,7 +122,8 @@ assert(Config.system:shared_cache_param().write_buffer_entries == 8)
 -- overriding only the block size keeps the system buildable.
 Config:override({ system = { cache_block_size = 32 } })
 local dma_param = Config.system:dma_param()
-assert(dma_param.block_size_bytes == 32)
+assert(dma_param.port0_block_size_bytes == 32)
+assert(dma_param.port1_block_size_bytes == 32)
 Config:override({ system = { cache_block_size = 64 } })
 
 print("Ilha config tests passed")

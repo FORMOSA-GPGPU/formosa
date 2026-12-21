@@ -284,7 +284,13 @@ function System.new(name, config, opts)
     },
   })
   self._host = assert(opts.host, "opts.host: a host interface from ilha.host")()
-  self._host_dma = dma.DMA("host_dma", system:dma_param())
+  -- Host memory, behind port 0, has no cache blocks and costs no simulated
+  -- time, so only the device side's blocks split a host copy. Cutting at the
+  -- host buffer's blocks too would make device traffic depend on where the
+  -- host program's buffer happens to start.
+  local host_dma_param = system:dma_param()
+  host_dma_param.port0_block_size_bytes = 0
+  self._host_dma = dma.DMA("host_dma", host_dma_param)
   self._device_dma = dma.DMA("device_dma", system:dma_param())
   local function u64_le(value)
     local bytes = {}

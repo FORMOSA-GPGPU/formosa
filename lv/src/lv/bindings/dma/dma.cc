@@ -15,7 +15,6 @@
 #include <tlm_utils/simple_target_socket.h>
 
 #include <algorithm>
-#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -34,6 +33,14 @@ constexpr uint64_t kAddr1Offset = LV_DMA_OFF_ADDR1;
 constexpr uint64_t kSizeOffset = LV_DMA_OFF_SIZE;
 constexpr uint64_t kStatusOffset = LV_DMA_OFF_STATUS;
 
+/* No transaction crosses a block of either port, so none is longer than the
+ * smaller block; a port of block size 0 sets no limit. */
+uint64_t max_transaction_bytes(uint64_t port0_block, uint64_t port1_block) {
+  if (port0_block == 0) return port1_block;
+  if (port1_block == 0) return port0_block;
+  return std::min(port0_block, port1_block);
+}
+
 }  // namespace
 
 /**
@@ -44,11 +51,12 @@ constexpr uint64_t kStatusOffset = LV_DMA_OFF_STATUS;
  * Host DMA: port0 = Host Agent, port1 = fab_sys.
  * Device DMA: both ports on fab_sys.
  *
- * Each transaction runs to the next `block_size_bytes` boundary of either
- * side or to the end of the copy, whichever comes first, so it never crosses
- * a block on either side (L2 contract). The read side and the write side each
- * keep up to `max_outstanding` transactions in flight; responses may return
- * out of order.
+ * Each port has the block size of the memory behind it, 0 for memory without
+ * blocks. Each transaction runs to the next block boundary of either port or
+ * to the end of the copy, whichever comes first, so it never crosses a block
+ * on either side (L2 contract). The read side and the write side each keep up
+ * to `max_outstanding` transactions in flight; responses may return out of
+ * order.
  */
 class DMA : public sc_core::sc_module {
  public:
@@ -58,23 +66,53 @@ class DMA : public sc_core::sc_module {
 
   struct Param {
     int fifo_size = 16;
-    int block_size_bytes = 64;
+    int port0_block_size_bytes = 64;
+    int port1_block_size_bytes = 64;
     int max_outstanding = 1;
     bool pftrace = false;
 
     LV_SCHEMA(DMA, Param, LV_FIELD(fifo_size, "Internal transaction FIFO size"),
-              LV_FIELD(block_size_bytes,
-                       "Block size in bytes (at least 1); a transaction ends "
-                       "at the next block boundary of either side"),
+              LV_FIELD(port0_block_size_bytes,
+                       "Block size of port 0's memory in bytes, 0 for none; "
+                       "no transaction crosses one of its blocks"),
+              LV_FIELD(port1_block_size_bytes,
+                       "Block size of port 1's memory in bytes, 0 for none; "
+                       "no transaction crosses one of its blocks"),
               LV_FIELD(max_outstanding,
                        "Transactions each side keeps in flight (at least 1)"),
               LV_FIELD(pftrace, "Trace each transfer on a Perfetto track"))
+
+    /**
+     * @brief Validate the engine's limits before its port FIFOs and slots
+     * are sized from them.
+     * @return An unchanged copy of the valid configuration.
+     * @throws lv::fatal_error If a block size is negative, both block sizes
+     *         are 0, which would leave a transaction unbounded, or
+     *         max_outstanding is below 1.
+     */
+    Param Validate() const {
+      if (port0_block_size_bytes < 0 || port1_block_size_bytes < 0) {
+        LV_FATAL(
+            "DMA block sizes must not be negative, got port 0 {} and port 1 "
+            "{}",
+            port0_block_size_bytes, port1_block_size_bytes);
+      }
+      if (port0_block_size_bytes == 0 && port1_block_size_bytes == 0) {
+        LV_FATAL("DMA needs a block size of 1 or more on at least one port");
+      }
+      if (max_outstanding < 1) {
+        LV_FATAL("DMA parameter max_outstanding={} must be at least 1",
+                 max_outstanding);
+      }
+      return *this;
+    }
   };
 
   /**
-   * @pre param.block_size_bytes >= 1
-   * @pre param.max_outstanding >= 1; each port's request and response FIFOs
-   *      hold max_outstanding transactions.
+   * @param name SystemC instance name.
+   * @param param Engine limits; each port's request and response FIFOs hold
+   *        max_outstanding transactions.
+   * @throws lv::fatal_error If param fails Param::Validate().
    */
   DMA(const sc_core::sc_module_name &name, const Param &param);
 
@@ -107,6 +145,12 @@ class DMA : public sc_core::sc_module {
     tlm::tlm_generic_payload trans;
   };
 
+  /* The block size of port 0 or 1's memory; 0 for none. */
+  uint64_t port_block_size_bytes(int port) const {
+    return static_cast<uint64_t>(port == 0 ? param_.port0_block_size_bytes
+                                           : param_.port1_block_size_bytes);
+  }
+
   void drain_pending_transactions();
   Slot &acquire_slot();
   uint32_t in_flight_slot_id(const tlm::tlm_generic_payload *trans) const;
@@ -117,12 +161,12 @@ class DMA : public sc_core::sc_module {
   void read_proc();
   void write_proc();
 
+  /* Validated first: the port FIFOs and slots below are sized from it. */
+  const Param param_;
+
   lv::TlmSource port0_master_;
   lv::TlmSource port1_master_;
   lv::TlmSink slave_;
-
-  const uint64_t block_size_bytes_;
-  const int max_outstanding_;
 
   uint64_t start_ = 0;
   uint64_t addr0_ = 0;
@@ -137,7 +181,7 @@ class DMA : public sc_core::sc_module {
   bool read_side_done_ = true;
   sc_core::sc_event read_side_done_event_;
   sc_core::sc_fifo<tlm::tlm_generic_payload *> trans_fifo_;
-  /* Every transaction that can be alive at once: max_outstanding_ on each side
+  /* Every transaction that can be alive at once: max_outstanding on each side
    * plus a full trans_fifo_. Built once; never resized. */
   std::vector<Slot> slots_;
   std::vector<uint32_t> free_slots_;
@@ -148,8 +192,10 @@ class DMA : public sc_core::sc_module {
 
   lv::TlmSource *read_master_ = nullptr;
   uint64_t *read_ptr_ = nullptr;
+  uint64_t read_block_size_bytes_ = 0;
   lv::TlmSource *write_master_ = nullptr;
   uint64_t *write_ptr_ = nullptr;
+  uint64_t write_block_size_bytes_ = 0;
 
   Target *port0_target_ = nullptr;
   Target *port1_target_ = nullptr;
@@ -159,28 +205,27 @@ class DMA : public sc_core::sc_module {
 
 DMA::DMA(const sc_core::sc_module_name &name, const Param &param)
     : sc_core::sc_module(name),
+      param_(param.Validate()),
       /* Each side never has more than max_outstanding requests issued or
        * responses unread, so the port FIFOs need no more room. */
       port0_master_("port0_master",
-                    static_cast<uint32_t>(param.max_outstanding)),
+                    static_cast<uint32_t>(param_.max_outstanding)),
       port1_master_("port1_master",
-                    static_cast<uint32_t>(param.max_outstanding)),
+                    static_cast<uint32_t>(param_.max_outstanding)),
       slave_("slave", nullptr),
-      block_size_bytes_(static_cast<uint64_t>(param.block_size_bytes)),
-      max_outstanding_(param.max_outstanding),
-      trans_fifo_(param.fifo_size),
-      slots_(2 * static_cast<size_t>(param.max_outstanding) +
-             static_cast<size_t>(param.fifo_size)),
+      trans_fifo_(param_.fifo_size),
+      slots_(2 * static_cast<size_t>(param_.max_outstanding) +
+             static_cast<size_t>(param_.fifo_size)),
       transfer_track_(LV_NEW_MODULE_TRACK("Transfer")) {
-  assert(param.block_size_bytes >= 1);
-  assert(param.max_outstanding >= 1);
-  transfer_track_.set_enabled(param.pftrace);
+  transfer_track_.set_enabled(param_.pftrace);
   const auto num_slots = static_cast<uint32_t>(slots_.size());
   free_slots_.reserve(num_slots);
   slot_ids_.reserve(num_slots);
+  const uint64_t slot_bytes =
+      max_transaction_bytes(port_block_size_bytes(0), port_block_size_bytes(1));
   /* Push in reverse so slot 0 is used first. */
   for (uint32_t id = num_slots; id-- > 0;) {
-    slots_[id].data.resize(block_size_bytes_);
+    slots_[id].data.resize(slot_bytes);
     auto &trans = slots_[id].trans;
     trans.set_mm(lv::mm::Static);
     slot_ids_.emplace(&trans, id);
@@ -293,11 +338,15 @@ bool DMA::start_transfer() {
     write_master_ = &port1_master_;
     read_ptr_ = &addr0_;
     write_ptr_ = &addr1_;
+    read_block_size_bytes_ = port_block_size_bytes(0);
+    write_block_size_bytes_ = port_block_size_bytes(1);
   } else {
     read_master_ = &port1_master_;
     write_master_ = &port0_master_;
     read_ptr_ = &addr1_;
     write_ptr_ = &addr0_;
+    read_block_size_bytes_ = port_block_size_bytes(1);
+    write_block_size_bytes_ = port_block_size_bytes(0);
     size_ = -size_;
   }
 
@@ -408,17 +457,22 @@ bool DMA::collect_write(int &in_flight) {
 
 namespace {
 
+/* Bytes from addr to its next block boundary; a block size of 0 has none. */
+int64_t room_in_block(uint64_t addr, uint64_t block) {
+  if (block == 0) return std::numeric_limits<int64_t>::max();
+  return static_cast<int64_t>(block - (addr % block));
+}
+
 /* Stop at the nearer block boundary of the two sides (L2 contract). */
-int64_t next_chunk(uint64_t read_addr, uint64_t write_addr, int64_t remaining,
-                   uint64_t block) {
-  const int64_t read_room = static_cast<int64_t>(block - (read_addr % block));
-  const int64_t write_room = static_cast<int64_t>(block - (write_addr % block));
-  return std::min({remaining, read_room, write_room});
+int64_t next_chunk(uint64_t read_addr, uint64_t read_block, uint64_t write_addr,
+                   uint64_t write_block, int64_t remaining) {
+  return std::min({remaining, room_in_block(read_addr, read_block),
+                   room_in_block(write_addr, write_block)});
 }
 
 }  // namespace
 
-/* Issues reads until max_outstanding_ are in flight, then waits for one
+/* Issues reads until max_outstanding are in flight, then waits for one
  * response before issuing the next. With one in flight this is a strict
  * read-wait-read sequence. */
 void DMA::read_proc() {
@@ -426,17 +480,18 @@ void DMA::read_proc() {
     wait(start_event_);
     int64_t pkt_left = size_;
     /* write_ptr_ lags while writes are in flight; track destination cursor
-     * so chunk sizing never crosses a cache block on either side. */
+     * so chunk sizing never crosses a block on either side. */
     uint64_t write_cursor = *write_ptr_;
     int in_flight = 0;
     bool read_error = false;
     while (pkt_left > 0 && !transfer_failed_) {
-      if (in_flight == max_outstanding_) {
+      if (in_flight == param_.max_outstanding) {
         read_error |= !collect_read(in_flight);
         continue;
       }
       const int64_t chunk =
-          next_chunk(*read_ptr_, write_cursor, pkt_left, block_size_bytes_);
+          next_chunk(*read_ptr_, read_block_size_bytes_, write_cursor,
+                     write_block_size_bytes_, pkt_left);
       Slot &slot = acquire_slot();
       slot.dst = write_cursor;
       auto &trans = slot.trans;
@@ -464,7 +519,7 @@ void DMA::read_proc() {
 }
 
 /* Writes each chunk to the destination it was read for, keeping up to
- * max_outstanding_ writes in flight, and finishes the transfer once every
+ * max_outstanding writes in flight, and finishes the transfer once every
  * write has completed. */
 void DMA::write_proc() {
   while (true) {
@@ -476,7 +531,7 @@ void DMA::write_proc() {
     while (true) {
       const bool all_issued = issued == total;
       if (in_flight > 0 &&
-          (in_flight == max_outstanding_ || all_issued || failed)) {
+          (in_flight == param_.max_outstanding || all_issued || failed)) {
         failed |= !collect_write(in_flight);
         continue;
       }
@@ -537,15 +592,6 @@ DMA::Source *DMA::slave_port() const { return &slave_.port; }
 LV_BINDING(dma, DMA)
     .constructor(
         [](const char *name, const DMA::Param &param) {
-          // Reject before any SystemC object exists.
-          if (param.block_size_bytes < 1) {
-            LV_FATAL("{}: block_size_bytes must be at least 1, got {}", name,
-                     param.block_size_bytes);
-          }
-          if (param.max_outstanding < 1) {
-            LV_FATAL("{}: max_outstanding must be at least 1, got {}", name,
-                     param.max_outstanding);
-          }
           return std::make_shared<DMA>(name, param);
         },
         lv::params("name", "param"), lv::doc("Create a dual-port DMA engine"))

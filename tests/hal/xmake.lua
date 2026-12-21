@@ -24,7 +24,13 @@ end)
 target("hal-integration-test.lv", function()
   set_kind("phony")
   add_deps("lv", "fw.runfiles", "hal-memory-copy-test", "hal-reboot-test", "hal-trace-slice-check")
-  for _, name in ipairs({ "memory-copy", "large-sm-capabilities", "reboot", "trace-invariance" }) do
+  for _, name in ipairs({
+    "memory-copy",
+    "large-sm-capabilities",
+    "reboot",
+    "trace-invariance",
+    "host-offset-invariance",
+  }) do
     -- Coverage plus shared-runner contention can exceed two minutes for the
     -- complete daemon scenario; HAL operations retain their own deadlines.
     add_tests(name, { run_timeout = 300000 })
@@ -32,8 +38,11 @@ target("hal-integration-test.lv", function()
   on_test(function(target, opt)
     local case = path.filename(opt.name)
     local binary = case == "reboot" and "hal-reboot-test" or "hal-memory-copy-test"
-    local runner = case == "trace-invariance" and "run_trace_invariance_test.sh"
-      or "run_daemon_test.sh"
+    local runners = {
+      ["trace-invariance"] = "run_trace_invariance_test.sh",
+      ["host-offset-invariance"] = "run_host_offset_invariance_test.sh",
+    }
+    local runner = runners[case] or "run_daemon_test.sh"
     local argv = {
       path.join(target:scriptdir(), runner),
       path.absolute(target:dep("lv"):targetfile()),
@@ -97,8 +106,16 @@ if is_plat("linux") then
       add_deps("hal-" .. name .. "-test")
       add_tests(name, { run_timeout = 600000 })
     end
+    -- Host buffers 48 bytes past a block: device DMA transfers then cross the
+    -- guest pages the IOMMU maps apart.
+    add_tests("memory-copy-host-offset", { run_timeout = 600000 })
     on_test(function(target, opt)
-      local binary = target:dep("hal-" .. path.filename(opt.name) .. "-test")
+      local case = path.filename(opt.name)
+      if case == "memory-copy-host-offset" then
+        case = "memory-copy"
+        opt.runenvs = table.join(opt.runenvs or {}, { FORMOSA_HAL_TEST_HOST_OFFSET = "48" })
+      end
+      local binary = target:dep("hal-" .. case .. "-test")
       return import("testing").run_with(path.absolute(target:dep("lv"):targetfile()), {
         path.join(os.projectdir(), "ilha/qemu.lua"),
         "--",

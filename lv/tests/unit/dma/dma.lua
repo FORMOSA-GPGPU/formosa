@@ -80,22 +80,40 @@ end
 
 -- The default engine moves whole 64-byte blocks.
 local default = make_bench("default", { fifo_size = 4 })
+-- The same block size on both ports.
+local function blocks(size) return { port0_block_size_bytes = size, port1_block_size_bytes = size } end
+local function with(param, extra)
+  for key, value in pairs(extra) do
+    param[key] = value
+  end
+  return param
+end
 -- Whole 32-byte blocks, for a platform with smaller cache blocks.
-local small_block = make_bench("small_block", { fifo_size = 4, block_size_bytes = 32 })
+local small_block = make_bench("small_block", with(blocks(32), { fifo_size = 4 }))
 -- 8-byte blocks cut a small copy into many transactions, with one or four in
 -- flight; mem1 is slow so a transaction to it can finish after a later one to
 -- mem2.
-local serial = make_bench("serial", { fifo_size = 4, block_size_bytes = 8 }, 20)
-local deep = make_bench("deep", { fifo_size = 4, block_size_bytes = 8, max_outstanding = 4 }, 20)
+local serial = make_bench("serial", with(blocks(8), { fifo_size = 4 }), 20)
+local deep = make_bench("deep", with(blocks(8), { fifo_size = 4, max_outstanding = 4 }), 20)
 -- The in-flight limit has no upper bound; the port FIFOs grow with it.
-local wider = make_bench("wider", { fifo_size = 4, block_size_bytes = 8, max_outstanding = 32 }, 20)
+local wider = make_bench("wider", with(blocks(8), { fifo_size = 4, max_outstanding = 32 }), 20)
 -- Slow mem1 backs only 0x200-0x27f, so a read at 0x280 fails late.
-local late = make_bench("late", { fifo_size = 4, block_size_bytes = 8 }, 20, 0x80)
+local late = make_bench("late", with(blocks(8), { fifo_size = 4 }), 20, 0x80)
+-- Port 0's memory has no blocks; port 1's has 64-byte blocks.
+local unblocked_port0 = make_bench(
+  "unblocked_port0",
+  { fifo_size = 4, port0_block_size_bytes = 0, port1_block_size_bytes = 64 }
+)
 
--- LV_FATAL rejects an empty block, which cannot make progress.
+-- LV_FATAL rejects a negative block size, and two ports without blocks, which
+-- leave a transaction unbounded.
 assert(
-  not pcall(dma.DMA, "bad_dma", { block_size_bytes = 0 }),
-  "block_size_bytes = 0 must be rejected"
+  not pcall(dma.DMA, "bad_dma", { port0_block_size_bytes = 0, port1_block_size_bytes = 0 }),
+  "two block sizes of 0 must be rejected"
+)
+assert(
+  not pcall(dma.DMA, "bad_dma", { port0_block_size_bytes = -64 }),
+  "a negative block size must be rejected"
 )
 
 -- Encode a Lua number as little-endian int64/uint64 without using 2^64
@@ -383,6 +401,46 @@ do
   wider.mem1:write_bytes(0x0, zeros(256))
   run_copy(wider, 0x100, 0x200, 256)
   assert_bytes(wider.mem1:read_bytes(0x0, 256), data, "32 in flight")
+end
+
+-- Case 9: a port of block size 0 never cuts a copy; the other port's blocks
+-- alone do, in either direction, so how its addresses sit in 64-byte blocks
+-- changes nothing.
+do
+  -- port0 → port1: src 0x110 (offset 16 in a 64-byte block), dst 0x200
+  -- (aligned), 128 bytes. One whole destination block per write: 2 writes,
+  -- where cutting at port 0's blocks too would take 4 (48, 16, 48, 16).
+  local data = pattern(128, 43)
+  unblocked_port0.mem0:write_bytes(0x10, data)
+  unblocked_port0.mem1:write_bytes(0x00, zeros(128))
+  local before = total_writes(unblocked_port0.mem1)
+  run_copy(unblocked_port0, 0x110, 0x200, 128)
+  assert_bytes(unblocked_port0.mem1:read_bytes(0x00, 128), data, "unblocked source")
+  local writes = total_writes(unblocked_port0.mem1) - before
+  assert(writes == 2, string.format("unblocked source took %d writes, want 2", writes))
+
+  -- port0 → port1 into dst 0x230 (offset 48), 96 bytes: port 1's blocks still
+  -- cut 16, 64 and 16 bytes, 3 writes, where both ports' blocks cut 4.
+  data = pattern(96, 47)
+  unblocked_port0.mem0:write_bytes(0x10, data)
+  unblocked_port0.mem1:write_bytes(0x00, zeros(0x100))
+  before = total_writes(unblocked_port0.mem1)
+  run_copy(unblocked_port0, 0x110, 0x230, 96)
+  assert_bytes(unblocked_port0.mem1:read_bytes(0x30, 96), data, "unblocked source, offset dst")
+  writes = total_writes(unblocked_port0.mem1) - before
+  assert(writes == 3, string.format("unblocked source, offset dst took %d writes, want 3", writes))
+
+  -- port1 → port0: src 0x200 (aligned), dst 0x110 (offset 16), 128 bytes.
+  -- The block size follows the port, not the read or write side: 2 writes,
+  -- one per source block; port 0's blocks would cut 3 (48, 64, 16).
+  data = pattern(128, 53)
+  unblocked_port0.mem1:write_bytes(0x00, data)
+  unblocked_port0.mem0:write_bytes(0x00, zeros(0x100))
+  before = total_writes(unblocked_port0.mem0)
+  run_copy(unblocked_port0, 0x110, 0x200, -128)
+  assert_bytes(unblocked_port0.mem0:read_bytes(0x10, 128), data, "unblocked destination")
+  writes = total_writes(unblocked_port0.mem0) - before
+  assert(writes == 2, string.format("unblocked destination took %d writes, want 2", writes))
 end
 
 print("dma unit test passed")

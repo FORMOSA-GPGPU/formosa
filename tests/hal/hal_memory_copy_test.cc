@@ -23,13 +23,49 @@ namespace {
 constexpr size_t kCopySize = 37;
 constexpr uintptr_t kOnchipAddress = FSA_ONCHIP_GMEM_BASE + 0x100;
 
-// Host DMA cuts a copy at 64-byte blocks on both sides, so where a host buffer
-// starts within its block changes the device-side traffic. Every host buffer
-// here starts on a block, so runs whose environments differ, such as the
-// trace-invariance runs with and without a label, see the same simulation.
-constexpr size_t kDmaBufferAlign = 64;
+// Every host copy buffer below starts FORMOSA_HAL_TEST_HOST_OFFSET bytes past
+// a 64-byte block, 0 unless set. host-offset-invariance runs the test at two
+// offsets and requires the same simulation, since where a host buffer starts
+// must not change the device-side traffic.
+constexpr size_t kHostBlockBytes = 64;
 
-// Heap buffers for copies longer than kCopySize, starting on a block.
+size_t host_offset() {
+  static const size_t offset = [] {
+    const char *value = std::getenv("FORMOSA_HAL_TEST_HOST_OFFSET");
+    if (value == nullptr) return size_t{0};
+    char *end = nullptr;
+    const unsigned long long parsed = std::strtoull(value, &end, 10);
+    // A typo must not quietly run the aligned case in place of the offset one.
+    if (end == value || *end != '\0' || parsed >= kHostBlockBytes) {
+      std::cerr << "FORMOSA_HAL_TEST_HOST_OFFSET must be a number below "
+                << kHostBlockBytes << ", got \"" << value << "\"\n";
+      std::exit(1);
+    }
+    return static_cast<size_t>(parsed);
+  }();
+  return offset;
+}
+
+// A T built host_offset() bytes past a 64-byte block of its own storage.
+template <typename T>
+class HostBuffer {
+  static_assert(alignof(T) == 1, "any offset must suit T");
+
+ public:
+  HostBuffer() : value_(new(storage_ + host_offset()) T{}) {}
+  HostBuffer(const HostBuffer &) = delete;
+  HostBuffer &operator=(const HostBuffer &) = delete;
+  ~HostBuffer() { value_->~T(); }
+  T &operator*() { return *value_; }
+
+ private:
+  alignas(kHostBlockBytes) unsigned char storage_[kHostBlockBytes + sizeof(T)];
+  T *value_;
+};
+using CopyArray = std::array<uint8_t, kCopySize>;
+
+// Heap buffers for copies longer than kCopySize, host_offset() bytes past a
+// block.
 template <typename T>
 struct DmaBufferAllocator {
   using value_type = T;
@@ -37,11 +73,13 @@ struct DmaBufferAllocator {
   template <typename U>
   explicit DmaBufferAllocator(const DmaBufferAllocator<U> &) {}
   T *allocate(size_t n) {
-    return static_cast<T *>(
-        ::operator new(n * sizeof(T), std::align_val_t{kDmaBufferAlign}));
+    auto *block = static_cast<unsigned char *>(::operator new(
+        n * sizeof(T) + kHostBlockBytes, std::align_val_t{kHostBlockBytes}));
+    return reinterpret_cast<T *>(block + host_offset());
   }
   void deallocate(T *p, size_t) {
-    ::operator delete(p, std::align_val_t{kDmaBufferAlign});
+    ::operator delete(reinterpret_cast<unsigned char *>(p) - host_offset(),
+                      std::align_val_t{kHostBlockBytes});
   }
   friend bool operator==(const DmaBufferAllocator &,
                          const DmaBufferAllocator &) {
@@ -119,7 +157,8 @@ bool run_device_to_host_copy(uintptr_t source,
 
 bool run_copy(uintptr_t source, uintptr_t destination,
               const std::array<uint8_t, kCopySize> &input) {
-  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> output{};
+  HostBuffer<CopyArray> output_buffer;
+  CopyArray &output = *output_buffer;
   if (!run_host_to_device_copy(source, input)) {
     std::cerr << "run_copy H2D failed src=0x" << std::hex << source << std::dec
               << "\n";
@@ -165,12 +204,14 @@ int main() {
     }
   }
 
-  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> input{};
+  HostBuffer<CopyArray> input_buffer;
+  CopyArray &input = *input_buffer;
   for (size_t i = 0; i < input.size(); ++i) {
     input[i] = static_cast<uint8_t>((i * 13 + 7) & 0xff);
   }
 
-  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> roundtrip{};
+  HostBuffer<CopyArray> roundtrip_buffer;
+  CopyArray &roundtrip = *roundtrip_buffer;
   if (!run_host_to_device_copy(kDdrAddress + 0x100, input) ||
       !run_device_to_host_copy(kDdrAddress + 0x100, &roundtrip) ||
       roundtrip != input) {
@@ -222,7 +263,8 @@ int main() {
     std::cerr << "non-cache allocation failed\n";
     return 1;
   }
-  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> noncache_roundtrip{};
+  HostBuffer<CopyArray> noncache_roundtrip_buffer;
+  CopyArray &noncache_roundtrip = *noncache_roundtrip_buffer;
   const bool noncache_roundtrip_passed =
       run_host_to_device_copy(noncache_address_value, input) &&
       run_device_to_host_copy(noncache_address_value, &noncache_roundtrip) &&
@@ -313,7 +355,8 @@ int main() {
   // A device-to-host copy also proves its data is in host memory once a poll
   // reports it terminal, before the release.
   FsaCompletionToken polled = 0;
-  alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> polled_output{};
+  HostBuffer<CopyArray> polled_output_buffer;
+  CopyArray &polled_output = *polled_output_buffer;
   if (submit_copy(kFsaMemoryDomainDevice, kDdrAddress + 0x100,
                   kFsaMemoryDomainHost,
                   reinterpret_cast<uintptr_t>(polled_output.data()),
@@ -410,9 +453,10 @@ int main() {
                  kFsaCompletionWaitSuccess &&
              alias_result == FSA_COMPLETION_RESULT_SUCCESS;
 
-    alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> replaced{};
+    CopyArray replaced{};
     replaced.fill(0xb2);
-    alignas(kDmaBufferAlign) std::array<uint8_t, kCopySize> output{};
+    HostBuffer<CopyArray> output_buffer;
+    CopyArray &output = *output_buffer;
     passed = passed && munmap(at, page) == 0 &&
              mmap(at, page, PROT_READ | PROT_WRITE,
                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == at;

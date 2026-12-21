@@ -26,6 +26,7 @@ extern "C" {
 #include <sys/stat.h>
 #include <systemc.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -198,44 +199,74 @@ SC_MODULE(PcieEndpoint) {
     self->dma_regions_.erase(reinterpret_cast<uintptr_t>(info->iova.iov_base));
   }
 
+  // The client region holding addr, or null; dma_mtx_ must be held.
+  const vfu_dma_info_t *FindDmaRegion(uint64_t addr) const {
+    auto it = dma_regions_.upper_bound(addr);
+    if (it == dma_regions_.begin()) return nullptr;
+    const vfu_dma_info_t &region = std::prev(it)->second;
+    const uint64_t offset =
+        addr - reinterpret_cast<uintptr_t>(region.iova.iov_base);
+    return offset < region.iova.iov_len ? &region : nullptr;
+  }
+
   // Runs on the SystemC thread; copies straight to or from the shared guest
-  // RAM, without waiting for the server thread.
+  // RAM, without waiting for the server thread. A transfer may span several
+  // client regions, such as guest pages a guest IOMMU maps apart. Every byte
+  // is checked before any is copied, so a failed transfer changes nothing.
   tlm::tlm_response_status TransferGuestMemory(tlm::tlm_generic_payload &
                                                payload) {
     const uint64_t addr = payload.get_address();
     const uint64_t size = payload.get_data_length();
     const bool to_guest = payload.is_write();
     std::lock_guard<std::mutex> lock(dma_mtx_);
-    // shortcut: a transfer must lie in one client region. The DMA engine never
-    // crosses a 64 B block and a guest IOMMU maps whole pages; split the
-    // transfer if either changes.
-    auto it = dma_regions_.upper_bound(addr);
-    const vfu_dma_info_t *region =
-        it == dma_regions_.begin() ? nullptr : &std::prev(it)->second;
-    const uint64_t offset =
-        region ? addr - reinterpret_cast<uintptr_t>(region->iova.iov_base) : 0;
-    if (region == nullptr || offset >= region->iova.iov_len ||
-        size > region->iova.iov_len - offset) {
+    // Calls copy(region, offset in it, offset in the payload, bytes) for each
+    // piece of the transfer in order, or returns false at the first byte no
+    // region maps.
+    auto for_each_piece = [&](auto &&copy) {
+      for (uint64_t done = 0; done < size;) {
+        const vfu_dma_info_t *region = FindDmaRegion(addr + done);
+        if (region == nullptr) return false;
+        const uint64_t offset =
+            addr + done - reinterpret_cast<uintptr_t>(region->iova.iov_base);
+        const uint64_t piece =
+            std::min(size - done, region->iova.iov_len - offset);
+        copy(*region, offset, done, piece);
+        done += piece;
+      }
+      return true;
+    };
+    bool shared = true;
+    bool permitted = true;
+    const bool mapped = for_each_piece([&](const vfu_dma_info_t &region,
+                                           uint64_t, uint64_t, uint64_t) {
+      shared = shared && region.vaddr != nullptr;
+      permitted =
+          permitted && (region.prot & (to_guest ? PROT_WRITE : PROT_READ)) != 0;
+    });
+    if (!mapped) {
       LV_WARNING("vfio-user DMA at 0x{:x} (+{}) is not mapped by the client",
                  addr, size);
       return tlm::TLM_ADDRESS_ERROR_RESPONSE;
     }
     // Message-based DMA collides with BAR accesses while QEMU's client lacks
     // twin-socket mode, so only guest RAM shared through an fd works.
-    if (region->vaddr == nullptr) {
+    if (!shared) {
       LV_WARNING(
           "vfio-user DMA at 0x{:x}: guest RAM is not shared; start QEMU with "
           "memory-backend-memfd,share=on",
           addr);
       return tlm::TLM_ADDRESS_ERROR_RESPONSE;
     }
-    if ((region->prot & (to_guest ? PROT_WRITE : PROT_READ)) == 0)
-      return tlm::TLM_COMMAND_ERROR_RESPONSE;
-    auto *guest = static_cast<unsigned char *>(region->vaddr) + offset;
-    if (to_guest)
-      std::memcpy(guest, payload.get_data_ptr(), size);
-    else
-      std::memcpy(payload.get_data_ptr(), guest, size);
+    if (!permitted) return tlm::TLM_COMMAND_ERROR_RESPONSE;
+    for_each_piece([&](const vfu_dma_info_t &region, uint64_t offset,
+                       uint64_t at, uint64_t piece) {
+      auto *guest = static_cast<unsigned char *>(region.vaddr) + offset;
+      auto *data = payload.get_data_ptr() + at;
+      if (to_guest)
+        std::memcpy(guest, data, piece);
+      else
+        std::memcpy(data, guest, piece);
+    });
     return tlm::TLM_OK_RESPONSE;
   }
 
