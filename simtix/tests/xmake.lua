@@ -49,6 +49,9 @@ target("lv", function()
   core("ghost_scheduler_ooo", "ghost_scheduler")
   core("coalescing_lsu_outstanding", "lsu_outstanding")
   core("frontend_restart", "frontend_restart")
+  for _, unit in ipairs({ "alu", "mdu", "fpu" }) do
+    core("fu_width/" .. unit, "fu_width", { unit })
+  end
   core(
     "frontend/full_ring",
     "frontend",
@@ -182,22 +185,34 @@ target("lv", function()
   for _, variant in ipairs({ "default", "core", "four", "writeback" }) do
     case("sm/config/pipelined/" .. variant, "sm/sm_config.lua", { variant })
   end
+  local function delay_queue(latency, ticks, batches, fill)
+    local name = string.format("l%d_ti%d", latency, ticks)
+    local args = { "--latency", tostring(latency), "--ticks-per-output", tostring(ticks) }
+    if batches > 1 then
+      name = name .. "_b" .. batches
+      args = table.join(args, { "--batches", tostring(batches) })
+    end
+    if fill then
+      name = "fill_" .. name
+      table.insert(args, "--fill")
+    end
+    case("utils/delay_queue/" .. name, "utils/delay_queue.lua", args)
+  end
   for lat = 1, 16 do
-    for thi = 1, 16 do
-      if lat % thi == 0 then
-        case(string.format("utils/delay_queue/l%d_ti%d", lat, thi), "utils/delay_queue.lua", {
-          "--latency",
-          tostring(lat),
-          "--ticks-per-output",
-          tostring(thi),
-          "--total-issued",
-          "1000",
-          "--seed",
-          "48763",
-        })
-      end
+    for ticks = 1, lat do
+      if lat % ticks == 0 then delay_queue(lat, ticks, 1) end
+    end
+    for _, batches in ipairs({ 2, 3, 7 }) do
+      delay_queue(lat, 1, batches)
     end
   end
+  for _, lat in ipairs({ 1, 4, 15 }) do
+    for _, batches in ipairs({ 1, 2, 3, 7 }) do
+      delay_queue(lat, 1, batches, true)
+    end
+  end
+  delay_queue(6, 2, 3)
+  delay_queue(6, 2, 3, true)
   for _, name in ipairs({ "read", "non_cacheable", "flush", "invalidate" }) do
     case("cache/" .. name, "cache/cache_" .. name .. ".lua")
   end

@@ -42,6 +42,7 @@ class DelayQueueProducer : public sc_module,
 
   void set_clock(std::shared_ptr<sc_clock> clock) { clock_ = std::move(clock); }
   void set_target_count(uint64_t count) { target_count_ = count; }
+  uint64_t accept_count() const { return accept_count_; }
   uint64_t minimum_accept_gap() const { return minimum_accept_gap_; }
 
   DelayQueueTestingItem get(
@@ -80,7 +81,7 @@ class DelayQueueProducer : public sc_module,
   // Record id + SystemC timestamp onto the item and verify input throughput.
   void Stamp(DelayQueueTestingItem &item) {
     const uint64_t accept_cycle = CurrentCycle();
-    if (has_last_accept_) {
+    if (accept_count_ > 0) {
       const uint64_t gap = accept_cycle - last_accept_cycle_;
       if (gap < ticks_per_output_) {
         LV_FATAL(
@@ -90,7 +91,7 @@ class DelayQueueProducer : public sc_module,
       }
       minimum_accept_gap_ = std::min(minimum_accept_gap_, gap);
     }
-    has_last_accept_ = true;
+    ++accept_count_;
     last_accept_cycle_ = accept_cycle;
     item.accept_cycle = accept_cycle;
   }
@@ -131,7 +132,7 @@ class DelayQueueProducer : public sc_module,
   uint64_t target_count_ = 0;
   uint64_t last_accept_cycle_ = 0;
   uint64_t minimum_accept_gap_ = std::numeric_limits<uint64_t>::max();
-  bool has_last_accept_ = false;
+  uint64_t accept_count_ = 0;
 };
 
 // Consumer side of the testbench. The DUT pushes items here, so this implements
@@ -151,6 +152,7 @@ class DelayQueueConsumer : public sc_module,
 
   void set_clock(std::shared_ptr<sc_clock> clock) { clock_ = std::move(clock); }
   void set_check(CheckFn check) { check_ = std::move(check); }
+  void set_blocked() { blocked_ = true; }
 
   void put(const DelayQueueTestingItem &t) override {
     resp_fifo_.put(t);
@@ -189,6 +191,7 @@ class DelayQueueConsumer : public sc_module,
   }
 
   void Consume() {
+    if (blocked_) return;
     bool stall = false;
     uint64_t sequence_num = 0;
     uint64_t phase_target = PhaseTarget(stall);
@@ -213,6 +216,7 @@ class DelayQueueConsumer : public sc_module,
   tlm::tlm_fifo<DelayQueueTestingItem> resp_fifo_;
   std::shared_ptr<sc_clock> clock_;
   CheckFn check_;
+  bool blocked_ = false;
 };
 
 // DelayQueue pulls from the producer (req side) and pushes to the consumer
@@ -223,13 +227,13 @@ class DelayQueueTester : public sc_module {
   sc_in<bool> clk;
 
   DelayQueueTester(const sc_module_name name, uint64_t latency,
-                   uint64_t ticks_per_output)
+                   uint64_t ticks_per_batch, uint64_t batches_per_item = 1)
       : sc_module(name),
-        latency_(latency),
-        ticks_per_output_(ticks_per_output),
-        producer_("producer", ticks_per_output),
+        latency_(latency + (batches_per_item - 1) * ticks_per_batch),
+        ticks_per_output_(ticks_per_batch * batches_per_item),
+        delay_queue_("delay_queue", latency, ticks_per_batch, batches_per_item),
+        producer_("producer", ticks_per_output_),
         consumer_("consumer"),
-        delay_queue_("delay_queue", latency, ticks_per_output),
         minimum_delay_(std::numeric_limits<uint64_t>::max()),
         minimum_output_gap_(std::numeric_limits<uint64_t>::max()) {
     consumer_.set_check(
@@ -242,9 +246,7 @@ class DelayQueueTester : public sc_module {
     if (count == 0) {
       LV_FATAL("count must be positive.");
     }
-    if (!clock_) {
-      LV_FATAL("clock must be set before running test.");
-    }
+    CheckClock();
     srand(seed);
     target_count_ = count;
     producer_.set_target_count(count);
@@ -260,6 +262,22 @@ class DelayQueueTester : public sc_module {
     }
   }
 
+  // Let the consumer FIFO fill, then count items still inside the queue.
+  void fill(uint64_t expected) {
+    CheckClock();
+    target_count_ = std::numeric_limits<uint64_t>::max();
+    producer_.set_target_count(target_count_);
+    consumer_.set_blocked();
+    const uint64_t cycles =
+        (expected + 4) * (latency_ + ticks_per_output_ + 16);
+    sc_start(clock_->period() * static_cast<double>(cycles));
+    const uint64_t held = producer_.accept_count() - output_count_;
+    if (held != expected) {
+      LV_FATAL("Queue holds {} items with output blocked, expected {}", held,
+               expected);
+    }
+  }
+
   void set_clock(std::shared_ptr<sc_clock> clock) {
     clk.bind(*clock);
     clock_ = clock;
@@ -268,12 +286,18 @@ class DelayQueueTester : public sc_module {
   }
 
   void before_end_of_elaboration() override {
-    delay_queue_.req_q_.bind(producer_);
-    delay_queue_.resp_q_.bind(consumer_);
+    delay_queue_.req_q.bind(producer_);
+    delay_queue_.resp_q.bind(consumer_);
     delay_queue_.clock.bind(clk);
   }
 
  private:
+  void CheckClock() const {
+    if (!clock_) {
+      LV_FATAL("clock must be set before running test.");
+    }
+  }
+
   // Judge the item once the DUT has output it: compare the current timestamp
   // against the accept timestamp recorded by the producer.
   void CheckOutput(const DelayQueueTestingItem &item, uint64_t output_cycle) {
@@ -333,9 +357,10 @@ class DelayQueueTester : public sc_module {
   const uint64_t latency_;
   const uint64_t ticks_per_output_;
 
+  // Validate the queue before either endpoint spawns a SystemC process.
+  DelayQueue<DelayQueueTestingItem> delay_queue_;
   DelayQueueProducer producer_;
   DelayQueueConsumer consumer_;
-  DelayQueue<DelayQueueTestingItem> delay_queue_;
 
   std::shared_ptr<sc_clock> clock_;
   uint64_t target_count_ = 0;
@@ -348,15 +373,16 @@ class DelayQueueTester : public sc_module {
 };
 
 LV_BINDING(simtix, DelayQueueTester)
-    .constructor(
-        [](const char *name, uint64_t latency, uint64_t ticks_per_output) {
-          return std::make_shared<DelayQueueTester>(name, latency,
-                                                    ticks_per_output);
-        },
+    .constructor<const char *, uint64_t, uint64_t>(
         lv::params("name", "latency", "ticks_per_output"),
         lv::doc("Create a DelayQueue tester"))
+    .constructor<const char *, uint64_t, uint64_t, uint64_t>(
+        lv::params("name", "latency", "ticks_per_batch", "batches_per_item"),
+        lv::doc("Create a DelayQueue tester for batched items"))
     .method("test", &DelayQueueTester::test, lv::params("seed", "count"),
             lv::doc("Run the delay queue test"))
+    .method("fill", &DelayQueueTester::fill, lv::params("expected"),
+            lv::doc("Check the number of items held with output blocked"))
     .property("clock", &DelayQueueTester::set_clock, lv::doc("SystemC clock"));
 
 }  // namespace simtix

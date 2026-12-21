@@ -101,9 +101,12 @@ class Backend : public sc_module {
         pending_exceptions_(num_local_warps_),
         pending_aborts_(false, num_local_warps_),
         pending_write_acks_(num_local_warps_),
-        alu_delay_q_("alu_delay_q_", pp.alu_latency, pp.alu_ticks_per_output),
-        mdu_delay_q_("mdu_delay_q_", pp.mdu_latency, pp.mdu_ticks_per_output),
-        fpu_delay_q_("fpu_delay_q_", pp.fpu_latency, pp.fpu_ticks_per_output),
+        alu_delay_q_("alu_delay_q_", pp.alu_latency, 1,
+                     BatchesPerInstruction("alu", pp.alu_parallel_width)),
+        mdu_delay_q_("mdu_delay_q_", pp.mdu_latency, 1,
+                     BatchesPerInstruction("mdu", pp.mdu_parallel_width)),
+        fpu_delay_q_("fpu_delay_q_", pp.fpu_latency, 1,
+                     BatchesPerInstruction("fpu", pp.fpu_parallel_width)),
         stats_(name) {
     internal::ValidateThreadStackPoolLayout(thread_stack_pool_,
                                             uint64_t{num_warps_} * num_lanes_);
@@ -160,16 +163,16 @@ class Backend : public sc_module {
     }
 
     alu_delay_q_.clock.bind(clock);
-    alu_delay_q_.req_q_.bind(alu_req_q_);
-    alu_delay_q_.resp_q_.bind(alu_resp_q_);
+    alu_delay_q_.req_q.bind(alu_req_q_);
+    alu_delay_q_.resp_q.bind(alu_resp_q_);
 
     mdu_delay_q_.clock.bind(clock);
-    mdu_delay_q_.req_q_.bind(mdu_req_q_);
-    mdu_delay_q_.resp_q_.bind(mdu_resp_q_);
+    mdu_delay_q_.req_q.bind(mdu_req_q_);
+    mdu_delay_q_.resp_q.bind(mdu_resp_q_);
 
     fpu_delay_q_.clock.bind(clock);
-    fpu_delay_q_.req_q_.bind(fpu_req_q_);
-    fpu_delay_q_.resp_q_.bind(fpu_resp_q_);
+    fpu_delay_q_.req_q.bind(fpu_req_q_);
+    fpu_delay_q_.resp_q.bind(fpu_resp_q_);
 
     sched_ = sched_init_("sched").get<std::shared_ptr<WarpSched>>();
     sched_init_ = sol::lua_nil;
@@ -203,6 +206,16 @@ class Backend : public sc_module {
   }
 
  private:
+  // The full warp occupies the unit, including masked-off lanes.
+  uint64_t BatchesPerInstruction(const char *unit,
+                                 std::optional<uint32_t> parallel_width) const {
+    const uint64_t width = parallel_width.value_or(num_lanes_);
+    if (width == 0) {
+      LV_FATAL("{}: {}_parallel_width must be positive.", name(), unit);
+    }
+    return (num_lanes_ + width - 1) / width;
+  }
+
   void Tick() {
     issue_suppressed_warps_ = 0;
     tick_ = {};
@@ -268,9 +281,9 @@ class Backend : public sc_module {
   tlm::tlm_fifo<Packet *> SC_NAMED(writeback_q_, 2);
   tlm::tlm_fifo<Packet *> SC_NAMED(retire_q_, 2);
 
-  simtix::DelayQueue<Packet *> alu_delay_q_;
-  simtix::DelayQueue<Packet *> mdu_delay_q_;
-  simtix::DelayQueue<Packet *> fpu_delay_q_;
+  DelayQueue<Packet *> alu_delay_q_;
+  DelayQueue<Packet *> mdu_delay_q_;
+  DelayQueue<Packet *> fpu_delay_q_;
   tlm::tlm_fifo<Packet *> SC_NAMED(alu_req_q_, 2);
   tlm::tlm_fifo<Packet *> SC_NAMED(alu_resp_q_, 2);
   tlm::tlm_fifo<Packet *> SC_NAMED(mdu_req_q_, 2);

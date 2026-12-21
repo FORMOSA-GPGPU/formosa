@@ -34,13 +34,20 @@ struct Param {
   uint64_t heartbeat_frequency = 0;
   std::optional<std::string_view> konata_trace_out = std::nullopt;
 
-  // Backend function-unit delay queues.
+  /**
+   * @name Backend function units
+   * Each unit issues one batch per cycle. A warp takes
+   * ceil(num_lanes / parallel_width) batches, including masked-off lanes.
+   * With no stalls the last batch leaves latency cycles after it enters.
+   * @{
+   */
   uint64_t alu_latency = 4;
-  uint64_t alu_ticks_per_output = 1;
+  std::optional<uint32_t> alu_parallel_width;
   uint64_t mdu_latency = 8;
-  uint64_t mdu_ticks_per_output = 1;
+  std::optional<uint32_t> mdu_parallel_width;
   uint64_t fpu_latency = 15;
-  uint64_t fpu_ticks_per_output = 1;
+  std::optional<uint32_t> fpu_parallel_width;
+  /** @} */
 
   std::optional<uint32_t> max_inflight_mem;
 
@@ -61,15 +68,18 @@ struct Param {
                "Heartbeat interval in retired warp instructions. Set to 0 to "
                "disable."),
       LV_FIELD(konata_trace_out, "The path to the Konata trace output file"),
-      LV_FIELD(alu_latency, "ALU delay queue latency in cycles"),
-      LV_FIELD(alu_ticks_per_output,
-               "Minimum cycle gap between ALU delay queue input/output"),
-      LV_FIELD(mdu_latency, "MDU delay queue latency in cycles"),
-      LV_FIELD(mdu_ticks_per_output,
-               "Minimum cycle gap between MDU delay queue input/output"),
-      LV_FIELD(fpu_latency, "FPU delay queue latency in cycles"),
-      LV_FIELD(fpu_ticks_per_output,
-               "Minimum cycle gap between FPU delay queue input/output"),
+      LV_FIELD(alu_latency, "ALU cycles for one batch of lanes"),
+      LV_FIELD(alu_parallel_width,
+               "Lanes the ALU accepts per cycle. Defaults to the warp "
+               "width."),
+      LV_FIELD(mdu_latency, "MDU cycles for one batch of lanes"),
+      LV_FIELD(mdu_parallel_width,
+               "Lanes the MDU accepts per cycle. Defaults to the warp "
+               "width."),
+      LV_FIELD(fpu_latency, "FPU cycles for one batch of lanes"),
+      LV_FIELD(fpu_parallel_width,
+               "Lanes the FPU accepts per cycle. Defaults to the warp "
+               "width."),
       LV_FIELD(max_inflight_mem,
                "Maximum memory instructions per backend between issue and "
                "commit. Defaults to the LSU instruction capacity plus its "
