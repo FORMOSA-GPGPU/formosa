@@ -15,7 +15,7 @@
     # hash, so the source identity does not depend on a mutable timestamp.
     formosa-llvm-src = {
       url =
-        "git+https://github.com/FORMOSA-GPGPU/formosa-llvm.git?rev=f5837fa686b00a2dc4c8cdf79b900b39189e8fdb&shallow=1";
+        "git+https://github.com/FORMOSA-GPGPU/formosa-llvm.git?rev=57f3ecc2fad1eca4ee0f75e758749f1ae9dddbc6&shallow=1";
       flake = false;
     };
     formosa-mesa-src = {
@@ -25,7 +25,7 @@
     };
     formosa-pocl-src = {
       url =
-        "git+https://github.com/FORMOSA-GPGPU/formosa-pocl.git?rev=5d5b8b9e6184938bfe1a5817a48d3e6d8c5fb415&shallow=1&submodules=1";
+        "git+https://github.com/FORMOSA-GPGPU/formosa-pocl.git?rev=66f85aa99994ab134cfbf2d3def46b61697bd177&shallow=1&submodules=1";
       flake = false;
     };
     simtsim-src = {
