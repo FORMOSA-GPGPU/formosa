@@ -30,7 +30,9 @@ class Scoreboard {
       : num_subcores_(num_subcores),
         max_inflight_mem_(max_inflight_mem),
         control_busy_(num_warps_per_subcores, false),
-        rd_busy_(num_warps_per_subcores * 32, false) {}
+        rd_busy_(num_warps_per_subcores * 32, false),
+        fpu_inflight_(num_warps_per_subcores, 0),
+        fcsr_busy_(num_warps_per_subcores, false) {}
 
   bool CanIssue(const Packet *packet,
                 IssueStallReason *stall_reason = nullptr) const {
@@ -45,6 +47,17 @@ class Scoreboard {
         is_being_written(local_wid, packet->instr.rs2()) ||
         is_being_written(local_wid, packet->instr.rs3()) ||
         is_being_written(local_wid, packet->instr.rd())) {
+      if (stall_reason) *stall_reason = IssueStallReason::kDataHazard;
+      return false;
+    }
+
+    // Matches an FPU that reads frm on acceptance and accrues fflags at
+    // writeback: an fcsr instruction waits for every older FPU instruction and
+    // fcsr instruction, and an FPU instruction waits for older fcsr ones.
+    // Serializing fcsr instructions keeps fcsr_busy_ a single bit.
+    if ((is_fcsr(packet->instr) &&
+         (fcsr_busy_[local_wid] || fpu_inflight_[local_wid] != 0)) ||
+        (fcsr_busy_[local_wid] && packet->instr.is_floating_point_op())) {
       if (stall_reason) *stall_reason = IssueStallReason::kDataHazard;
       return false;
     }
@@ -100,6 +113,21 @@ class Scoreboard {
     if (packet->instr.is_memory_access()) {
       flag ? ++inflight_mem_ : --inflight_mem_;
     }
+
+    if (packet->instr.is_floating_point_op()) {
+      flag ? ++fpu_inflight_[local_wid] : --fpu_inflight_[local_wid];
+    }
+
+    if (is_fcsr(packet->instr)) {
+      fcsr_busy_[local_wid] = flag;
+    }
+  }
+
+  // CSR instructions that access frm or fflags.
+  static bool is_fcsr(const Instr &instr) {
+    return instr.is_csr() &&
+           (instr.csr() == CSR_FFLAGS || instr.csr() == CSR_FRM ||
+            instr.csr() == CSR_FCSR);
   }
 
   const uint32_t num_subcores_;
@@ -108,6 +136,8 @@ class Scoreboard {
 
   std::vector<bool> control_busy_;
   std::vector<bool> rd_busy_;
+  std::vector<uint32_t> fpu_inflight_;
+  std::vector<bool> fcsr_busy_;
   ChangeCallback on_change_;
 };
 }  // namespace simtix::pipelined

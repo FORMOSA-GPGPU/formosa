@@ -320,6 +320,76 @@ do
   limited:commit(w0, load1)
 end
 
+-- FP state: an fcsr instruction waits for older FPU and fcsr instructions; an
+-- FPU instruction waits for older fcsr instructions.
+do
+  local wid = 0
+  local function csr_word(csr, rs1, funct3, rd)
+    return bit.bor(
+      bit.lshift(csr, 20),
+      bit.lshift(rs1, 15),
+      bit.lshift(funct3, 12),
+      bit.lshift(rd, 7),
+      0x73
+    )
+  end
+  local function fadd(rd) -- fadd.s rd, f2, f3, dyn
+    return simtix.decode(
+      bit.bor(bit.lshift(3, 20), bit.lshift(2, 15), bit.lshift(7, 12), bit.lshift(rd, 7), 0x53)
+    )
+  end
+  local fsflags = simtix.decode(csr_word(0x001, 10, 1, 0)) -- csrrw x0, fflags, a0
+  local fsrm = simtix.decode(csr_word(0x002, 11, 1, 0)) -- csrrw x0, frm, a1
+  local frflags = simtix.decode(csr_word(0x001, 0, 2, 15)) -- csrrs a5, fflags, x0
+  local mscratch = simtix.decode(csr_word(0x340, 0, 2, 16)) -- csrrs a6, mscratch, x0
+  local fadd1, fadd2, fadd3 = fadd(1), fadd(4), fadd(5)
+
+  tester:issue(wid, fadd1)
+  tester:issue(wid, fadd2)
+  assert(tester:can_issue(wid, fadd3), "FPU instructions must not wait for each other")
+  assert(not tester:can_issue(wid, frflags), "fflags read must wait for in-flight FPU work")
+  assert(tester:can_issue(wid, mscratch), "Other CSRs must ignore in-flight FPU work")
+  if NUM_WARPS > 1 then assert(tester:can_issue(1, frflags), "Other warps must remain issuable") end
+  tester:commit(wid, fadd1)
+  assert(not tester:can_issue(wid, frflags), "Every older FPU instruction must commit first")
+  tester:commit(wid, fadd2)
+  assert(tester:can_issue(wid, frflags), "Commit must release the fflags dependency")
+
+  tester:issue(wid, fsflags)
+  assert(not tester:can_issue(wid, fsrm), "fcsr instructions must be serialized")
+  assert(not tester:can_issue(wid, fadd1), "FPU instructions must wait for in-flight fcsr")
+  assert(tester:can_issue(wid, mscratch), "Non-FP instructions must ignore in-flight fcsr")
+  tester:commit(wid, fsflags)
+  assert(tester:can_issue(wid, fsrm), "Commit must release the fcsr dependency")
+  tester:issue(wid, fsrm)
+  assert(not tester:can_issue(wid, fadd1), "FPU instructions must wait for a pending frm write")
+  tester:commit(wid, fsrm)
+  assert(tester:can_issue(wid, fadd1), "Commit must release the frm dependency")
+
+  -- fcsr itself and the fused multiply-add group belong to the same classes.
+  local frcsr = simtix.decode(csr_word(0x003, 0, 2, 17)) -- csrrs a7, fcsr, x0
+  local fmadd = simtix.decode( -- fmadd.s f6, f2, f3, f4, dyn
+    bit.bor(
+      bit.lshift(4, 27),
+      bit.lshift(3, 20),
+      bit.lshift(2, 15),
+      bit.lshift(7, 12),
+      bit.lshift(6, 7),
+      0x43
+    )
+  )
+  tester:issue(wid, fadd1)
+  assert(not tester:can_issue(wid, frcsr), "fcsr read must wait for in-flight FPU work")
+  tester:commit(wid, fadd1)
+  tester:issue(wid, fmadd)
+  assert(not tester:can_issue(wid, frflags), "fflags read must wait for in-flight FMA")
+  tester:commit(wid, fmadd)
+  tester:issue(wid, frflags)
+  assert(not tester:can_issue(wid, fmadd), "FMA must wait for in-flight fcsr")
+  tester:commit(wid, frflags)
+  assert(tester:can_issue(wid, frcsr), "Commit must release the fcsr dependency")
+end
+
 lv.println("\nCoverage report:")
 lv.println(string.format("  Type 0 (Different warp):      %d", counts[0]))
 lv.println(string.format("  Type 1 (Same warp, no dep):   %d", counts[1]))

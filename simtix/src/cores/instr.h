@@ -48,6 +48,7 @@ struct InstrFlags {
   // Execution-group priority or participation, including barrier arrival.
   // This is a SIMT property; resolving it may redirect the group's PC.
   static constexpr Bits kScheduling = 1u << 11;
+  static constexpr Bits kFpOp = 1u << 12;  // OP-FP or fused FP operation.
 };
 
 enum Opcode : uint8_t {
@@ -133,6 +134,9 @@ class Instr {
   }
   inline bool affects_scheduling() const {
     return (instr_flags_ & InstrFlags::kScheduling) != 0;
+  }
+  inline bool is_floating_point_op() const {
+    return (instr_flags_ & InstrFlags::kFpOp) != 0;
   }
   // Call/return classification depends on operands, so it is not cached.
   bool is_call() const;

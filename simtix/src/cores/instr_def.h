@@ -164,62 +164,62 @@
   V(FSA_BAR,       disasm::Barrier, kScheduling, Uimm12)
 
 #define FOREACH_INSTR_OPFP(V)                             \
-  V(FADD_S,    disasm::RegRegRm, kNone, Rd, Rs1, Rs2, Rm) \
-  V(FADD_D,    disasm::RegRegRm, kNone, Rd, Rs1, Rs2, Rm) \
-  V(FSUB_S,    disasm::RegRegRm, kNone, Rd, Rs1, Rs2, Rm) \
-  V(FSUB_D,    disasm::RegRegRm, kNone, Rd, Rs1, Rs2, Rm) \
-  V(FMUL_S,    disasm::RegRegRm, kNone, Rd, Rs1, Rs2, Rm) \
-  V(FMUL_D,    disasm::RegRegRm, kNone, Rd, Rs1, Rs2, Rm) \
-  V(FDIV_S,    disasm::RegRegRm, kNone, Rd, Rs1, Rs2, Rm) \
-  V(FDIV_D,    disasm::RegRegRm, kNone, Rd, Rs1, Rs2, Rm) \
-  V(FSQRT_S,   disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FSQRT_D,   disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FSGNJ_S,   disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FSGNJN_S,  disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FSGNJX_S,  disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FSGNJ_D,   disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FSGNJN_D,  disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FSGNJX_D,  disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FMIN_S,    disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FMAX_S,    disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FMIN_D,    disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FMAX_D,    disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FCVT_W_S,  disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_WU_S, disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_L_S,  disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_LU_S, disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_S_W,  disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_S_WU, disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_S_L,  disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_S_LU, disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FEQ_S,     disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FLT_S,     disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FLE_S,     disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FEQ_D,     disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FLT_D,     disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FLE_D,     disasm::RegReg,   kNone, Rd, Rs1, Rs2)     \
-  V(FCLASS_S,  disasm::Reg,      kNone, Rd, Rs1)          \
-  V(FCLASS_D,  disasm::Reg,      kNone, Rd, Rs1)          \
-  V(FCVT_W_D,  disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_WU_D, disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_L_D,  disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_LU_D, disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_D_W,  disasm::RegRm<0>, kNone, Rd, Rs1, Rm)      \
-  V(FCVT_D_WU, disasm::RegRm<0>, kNone, Rd, Rs1, Rm)      \
-  V(FCVT_D_L,  disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_D_LU, disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_S_D,  disasm::RegRm,    kNone, Rd, Rs1, Rm)      \
-  V(FCVT_D_S,  disasm::RegRm<0>, kNone, Rd, Rs1, Rm)
+  V(FADD_S,    disasm::RegRegRm, kFpOp, Rd, Rs1, Rs2, Rm) \
+  V(FADD_D,    disasm::RegRegRm, kFpOp, Rd, Rs1, Rs2, Rm) \
+  V(FSUB_S,    disasm::RegRegRm, kFpOp, Rd, Rs1, Rs2, Rm) \
+  V(FSUB_D,    disasm::RegRegRm, kFpOp, Rd, Rs1, Rs2, Rm) \
+  V(FMUL_S,    disasm::RegRegRm, kFpOp, Rd, Rs1, Rs2, Rm) \
+  V(FMUL_D,    disasm::RegRegRm, kFpOp, Rd, Rs1, Rs2, Rm) \
+  V(FDIV_S,    disasm::RegRegRm, kFpOp, Rd, Rs1, Rs2, Rm) \
+  V(FDIV_D,    disasm::RegRegRm, kFpOp, Rd, Rs1, Rs2, Rm) \
+  V(FSQRT_S,   disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FSQRT_D,   disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FSGNJ_S,   disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FSGNJN_S,  disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FSGNJX_S,  disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FSGNJ_D,   disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FSGNJN_D,  disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FSGNJX_D,  disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FMIN_S,    disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FMAX_S,    disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FMIN_D,    disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FMAX_D,    disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FCVT_W_S,  disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_WU_S, disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_L_S,  disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_LU_S, disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_S_W,  disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_S_WU, disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_S_L,  disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_S_LU, disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FEQ_S,     disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FLT_S,     disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FLE_S,     disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FEQ_D,     disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FLT_D,     disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FLE_D,     disasm::RegReg,   kFpOp, Rd, Rs1, Rs2)     \
+  V(FCLASS_S,  disasm::Reg,      kFpOp, Rd, Rs1)          \
+  V(FCLASS_D,  disasm::Reg,      kFpOp, Rd, Rs1)          \
+  V(FCVT_W_D,  disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_WU_D, disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_L_D,  disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_LU_D, disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_D_W,  disasm::RegRm<0>, kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_D_WU, disasm::RegRm<0>, kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_D_L,  disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_D_LU, disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_S_D,  disasm::RegRm,    kFpOp, Rd, Rs1, Rm)      \
+  V(FCVT_D_S,  disasm::RegRm<0>, kFpOp, Rd, Rs1, Rm)
 
 #define FOREACH_INSTR_OPFUSED(V)                                 \
-  V(FMADD_S,  disasm::RegRegRegRm, kNone, Rd, Rs1, Rs2, Rs3, Rm) \
-  V(FMADD_D,  disasm::RegRegRegRm, kNone, Rd, Rs1, Rs2, Rs3, Rm) \
-  V(FMSUB_S,  disasm::RegRegRegRm, kNone, Rd, Rs1, Rs2, Rs3, Rm) \
-  V(FMSUB_D,  disasm::RegRegRegRm, kNone, Rd, Rs1, Rs2, Rs3, Rm) \
-  V(FNMSUB_S, disasm::RegRegRegRm, kNone, Rd, Rs1, Rs2, Rs3, Rm) \
-  V(FNMSUB_D, disasm::RegRegRegRm, kNone, Rd, Rs1, Rs2, Rs3, Rm) \
-  V(FNMADD_S, disasm::RegRegRegRm, kNone, Rd, Rs1, Rs2, Rs3, Rm) \
-  V(FNMADD_D, disasm::RegRegRegRm, kNone, Rd, Rs1, Rs2, Rs3, Rm)
+  V(FMADD_S,  disasm::RegRegRegRm, kFpOp, Rd, Rs1, Rs2, Rs3, Rm) \
+  V(FMADD_D,  disasm::RegRegRegRm, kFpOp, Rd, Rs1, Rs2, Rs3, Rm) \
+  V(FMSUB_S,  disasm::RegRegRegRm, kFpOp, Rd, Rs1, Rs2, Rs3, Rm) \
+  V(FMSUB_D,  disasm::RegRegRegRm, kFpOp, Rd, Rs1, Rs2, Rs3, Rm) \
+  V(FNMSUB_S, disasm::RegRegRegRm, kFpOp, Rd, Rs1, Rs2, Rs3, Rm) \
+  V(FNMSUB_D, disasm::RegRegRegRm, kFpOp, Rd, Rs1, Rs2, Rs3, Rm) \
+  V(FNMADD_S, disasm::RegRegRegRm, kFpOp, Rd, Rs1, Rs2, Rs3, Rm) \
+  V(FNMADD_D, disasm::RegRegRegRm, kFpOp, Rd, Rs1, Rs2, Rs3, Rm)
 // clang-format on
 
 namespace simtix {
