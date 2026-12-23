@@ -104,6 +104,14 @@ Parameter annotations provide LuaLS completion and navigation; system fields
 are inferred from the defaults table. CacheController is wired inside the SM
 and is not an `sm.param` field.
 
+`system.non_cacheable_regions` is the only list of uncached ranges on the data
+path: every SM's L1 D-cache and the shared L2 bypass it, and no SM takes
+D-cache regions of its own in `sm.param`. An empty list selects the platform's
+regions, the SM printf buffer and the non-cache DDR region; a list given in
+`--config` or `--system-config` replaces them, so keep those two if the system
+still needs them. Instruction fetch is separate: `simtix.pipelined_sm` takes
+I-cache regions in `sm.param.icache.non_cacheable_regions`.
+
 `system.shared_cache` holds the shared L2's `simtix.Cache.Param` fields. A
 cache's write buffer holds both the writes it issues and the dirty victims it
 evicts: in a write-back cache each outstanding primary miss reserves one entry

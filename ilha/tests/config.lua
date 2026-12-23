@@ -40,14 +40,14 @@ local overridden = require("ilha.config_cli").load({
   config = "large_sm",
   system_config = source_dir .. "/tests/data/system_override.lua",
   sm = "simtix.atomic_sm",
-  sm_param = source_dir .. "/tests/data/atomic_sm_param.lua",
+  sm_param = source_dir .. "/tests/data/sm_param.lua",
 })
 assert(overridden.system.num_sm == 2)
 assert(overridden.system.threads_per_warp == 32)
 assert(overridden.system.warps_per_core == 32)
 assert(overridden.system:threads_per_core() == 1024)
 assert(overridden.sm.module == "simtix.atomic_sm")
-assert(overridden.sm.param.non_cacheable_regions[1].addr == 0x23000)
+assert(overridden.sm.param.dcache.ways == 4)
 assert(
   overridden.system.dram_config
     == stdlib.realpath(source_dir .. "/configs/dram/large-sm-lpddr4.json"),

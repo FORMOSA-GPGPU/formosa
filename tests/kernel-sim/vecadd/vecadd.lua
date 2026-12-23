@@ -23,9 +23,6 @@ typedef struct {
 
 local n = 100
 
--- Add random seed for reproducibility
-math.randomseed(os.time())
-
 -- Allocate integer arrays for test data.
 local a_addr = ksim.scratch_base
 local b_addr = ksim.scratch_base + 0x2000

@@ -27,9 +27,6 @@ typedef struct {
 } kargs_t;
 ]])
 
--- Add random seed for reproducibility
-math.randomseed(os.time())
-
 -- Image setting
 local width, height = 64, 64
 local num_seeds = 12

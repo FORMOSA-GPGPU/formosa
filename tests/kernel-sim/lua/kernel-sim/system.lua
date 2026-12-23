@@ -7,9 +7,7 @@ local sc = require("sc")
 local simple = require("simple")
 local stats = require("stats")
 local argparse = require("argparse")
-
----@type ilha.config
-local Config = require("ilha.config")
+local ConfigCli = require("ilha.config_cli")
 
 ---@class kernel-sim.system
 ---@field num_threads integer
@@ -22,6 +20,9 @@ local Config = require("ilha.config")
 ---@field protected _mem simple.Memory
 ---@field protected _sm ilha.system.sm
 ---@field protected _config ilha.system_config
+---@field protected _mem_size integer
+---@field protected _dump? string Prefix of the per-launch testbench files; nil disables dumping.
+---@field protected _num_launches integer
 local System = {}
 System.__index = System
 
@@ -36,10 +37,18 @@ System.__index = System
 function System.new(prog_name, args, opts)
   opts = opts or {}
   local parser = argparse(prog_name)
-  parser:option("--sm", "Stream multiprocessor to simulate"):default("simtix.atomic_sm")
-  parser:option("--num_warps", "Number of warps"):convert(tonumber):default(16)
-  parser:option("--num_lanes", "Number of lanes"):convert(tonumber):default(4)
+  ConfigCli.add_options(parser)
+  parser:option("--num_warps", "Number of warps"):convert(tonumber)
+  parser:option("--num_lanes", "Number of lanes"):convert(tonumber)
+  parser:option("--seed", "Random seed (default: os.time())"):convert(tonumber)
+  parser
+    :option("--dump", "Write <prefix>.<n>.{image,launch,golden,dequeue}.hex for the n-th launch")
+    :argname("<prefix>")
   local param = parser:parse(args)
+  local seed = param.seed or os.time()
+  math.randomseed(seed)
+  -- %.17g round-trips any double, so the printed seed replays the run.
+  print(string.format("kernel-sim seed: %.17g", seed))
 
   ---@type kernel-sim.system
   local self = setmetatable({}, System --[[@as table]])
@@ -54,17 +63,26 @@ function System.new(prog_name, args, opts)
     mem_param[key] = value
   end
   self._mem = simple.Memory("mem", mem_param)
+  self._mem_size = mem_param.size
+  self._dump = param.dump
+  self._num_launches = 0
 
   --- Configure the SM based on the provided parameters and base configuration
-  local config = Config:override({
-    system = {
-      warps_per_core = param.num_warps,
-      threads_per_warp = param.num_lanes,
-      -- Scratch/info live above the kernel image (see kernel-sim.runtime layout).
-      non_cacheable_regions = { { addr = 0x23000, size = 0x1d000 } },
-    },
-    sm = { module = param.sm },
+  local config = ConfigCli.load(param, {
+    system = { warps_per_core = param.num_warps, threads_per_warp = param.num_lanes },
   })
+  -- The runtime writes scratch/info (see kernel-sim.runtime layout) straight
+  -- into memory, so the SM must not cache them whatever the files configure.
+  local scratch = { addr = 0x23000, size = 0x1d000 }
+  local regions = config.system.non_cacheable_regions
+  local covered = false
+  for _, region in ipairs(regions) do
+    covered = covered
+      or region.addr <= scratch.addr and region.addr + region.size >= scratch.addr + scratch.size
+  end
+  if not covered then
+    config:override({ system = { non_cacheable_regions = { scratch, unpack(regions) } } })
+  end
   self._config = config.system
 
   ---@type ilha.system.sm_ctor
@@ -84,7 +102,7 @@ function System.new(prog_name, args, opts)
   self._mem.clock = self._clock
   self._sm.target = opts.probe and opts.probe(self._mem.port) or self._mem.port
 
-  self.num_threads = param.num_lanes * param.num_warps
+  self.num_threads = self._config:threads_per_core()
   self.stats = stats.Group("kernel-sim")
 
   if self._sm.stats then self.stats:add_sub_group(self._sm.stats) end
@@ -117,6 +135,45 @@ end
 function System:read_bytes(addr, size)
   local byte_arr = self._mem:read_bytes(addr, size)
   return string.char(unpack(byte_arr))
+end
+
+local hex_byte = {}
+for i = 0, 255 do
+  hex_byte[i] = string.format("%02x", i)
+end
+
+--- Writes one `$readmemh` word per line.
+---@param path string
+---@param lines string[]
+local function write_hex(path, lines)
+  local file = assert(io.open(path, "w"))
+  file:write(table.concat(lines, "\n"), "\n")
+  file:close()
+end
+
+--- Dumps the whole memory as 512-bit `$readmemh` words: line i holds bytes
+--- [64i, 64i + 64), with byte 64i + k at bits [8k + 7:8k].
+---@param self kernel-sim.system
+---@param path string
+local function dump_memory(self, path)
+  local bytes = self._mem:read_bytes(0, self._mem_size)
+  local lines, word = {}, {}
+  for base = 0, self._mem_size - 1, 64 do
+    for k = 0, 63 do
+      word[64 - k] = hex_byte[bytes[base + k + 1]]
+    end
+    lines[#lines + 1] = table.concat(word)
+  end
+  write_hex(path, lines)
+end
+
+-- Little-endian bytes to a hex string, exact for all 64 bits.
+local function bytes_to_hex(bytes)
+  local digits = {}
+  for i = #bytes, 1, -1 do
+    digits[#digits + 1] = hex_byte[bytes[i]]
+  end
+  return table.concat(digits)
 end
 
 local function bytes_to_u64(bytes)
@@ -179,15 +236,28 @@ function System:launch(kernel_pc, info_ptr, group_size)
     end
     sc.start()
 
-    local info = {}
+    local info, hex = {}, {}
     for i, field in ipairs(fields) do
       assert(bytes_arr[i] ~= nil, "missing dequeue field " .. field.name)
       info[field.name] = bytes_to_u64(bytes_arr[i])
+      hex[field.name] = bytes_to_hex(bytes_arr[i])
     end
-    return info
+    return info, hex
   end
 
   local wgi_base = require("ilha.addr_map").wgi_csr_base
+
+  local dump = self._dump and string.format("%s.%d.", self._dump, self._num_launches)
+  self._num_launches = self._num_launches + 1
+  if dump then
+    dump_memory(self, dump .. "image.hex")
+    local launch = {
+      string.format("%016x", kernel_pc),
+      string.format("%016x", group_size),
+      string.format("%016x", info_ptr),
+    }
+    write_hex(dump .. "launch.hex", launch)
+  end
 
   self._initiator:add_payload(create_write_payload(wgi_base + 0x08, kernel_pc))
   self._initiator:add_payload(create_write_payload(wgi_base + 0x10, info_ptr))
@@ -198,8 +268,13 @@ function System:launch(kernel_pc, info_ptr, group_size)
   -- The initiator pauses the simulation on the poll that sees DEQ_VALID.
   local completed_at = sc.time_stamp() / sc.time(1, sc.time_unit.NS)
 
-  local dequeue_info = read_dequeue_info(wgi_base)
+  local dequeue_info, dequeue_hex = read_dequeue_info(wgi_base)
   dequeue_info.completed_at = completed_at
+  if dump then
+    dump_memory(self, dump .. "golden.hex")
+    local h = dequeue_hex
+    write_hex(dump .. "dequeue.hex", { h.status, h.mcause, h.mepc, h.mtval })
+  end
 
   -- Ack the completion
   self._initiator:add_payload(create_write_payload(wgi_base + 0x20, 0))

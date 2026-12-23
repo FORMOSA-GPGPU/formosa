@@ -8,12 +8,6 @@ local simple = require("simple")
 local stats = require("stats")
 local simtix = require("simtix.native")
 
----@class simtix.atomic_sm.param
----@field non_cacheable_regions? {addr: integer, size: integer}[]
-
----@class simtix.atomic_sm.options : ilha.system.sm_options
----@field params? simtix.atomic_sm.param Model-specific parameters; treated as read-only.
-
 ---@class simtix.atomic_sm : ilha.system.sm
 ---@field protected _clock sc.clock
 ---@field protected _id integer
@@ -28,16 +22,22 @@ local simtix = require("simtix.native")
 ---@field protected _wg_init ilha.WGInitializer
 ---@field protected _core_info simple.ConstantTable
 ---@field protected _stack_remap simple.DummyTarget
----@overload fun(name: string, options: simtix.atomic_sm.options): simtix.atomic_sm
+---@overload fun(name: string, options: ilha.system.sm_options): simtix.atomic_sm
 local AtomicSM = {}
 
 ---@param name string
----@param options simtix.atomic_sm.options
+---@param options ilha.system.sm_options
 ---@return simtix.atomic_sm
 function AtomicSM.new(name, options)
   local id, config = options.id, options.config
-  local sm_param = options.params or {}
   local addr = assert(options.address_map, "SM address_map is required")
+  -- The L1 bypasses the system's regions; an older file would otherwise lose its own.
+  assert(
+    (options.params or {}).non_cacheable_regions == nil,
+    "AtomicSM: set system.non_cacheable_regions (--system-config), not "
+      .. "sm.param.non_cacheable_regions; the system's regions apply to every SM's L1 "
+      .. "and to the shared L2"
+  )
   ---@type simtix.atomic_sm
   local self = setmetatable({}, AtomicSM --[[@as table]])
   self._id = id
@@ -59,8 +59,7 @@ function AtomicSM.new(name, options)
     write_hit_policy = "WriteThrough",
     cache_size_bytes = 0x1000,
     block_size_bytes = config.cache_block_size,
-    non_cacheable_regions = sm_param.non_cacheable_regions
-      or config:effective_non_cacheable_regions(),
+    non_cacheable_regions = config:effective_non_cacheable_regions(),
   })
   local lmem_window = addr.lmem_window
   self._dmem_xbar = nic.Router("DMemXBar", {

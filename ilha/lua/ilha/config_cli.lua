@@ -62,8 +62,9 @@ function ConfigCli.add_options(parser, heartbeat_compatibility)
 end
 
 ---@param args ilha.config_cli.args
+---@param overrides? table Runner overrides applied over the files and options, before validation.
 ---@return ilha.config
-function ConfigCli.load(args)
+function ConfigCli.load(args, overrides)
   local config = require("ilha.config")
   if args.config then config:override(load_config_override(args.config)) end
   if args.system_config then
@@ -83,6 +84,7 @@ function ConfigCli.load(args)
       sm = { param = { core = { heartbeat_frequency = args.heartbeat_frequency } } },
     })
   end
+  if overrides then config:override(overrides) end
   config:validate()
   return config
 end

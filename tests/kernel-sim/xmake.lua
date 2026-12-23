@@ -55,14 +55,4 @@ for _, name in ipairs({
   end)
 end
 
-target("kernel-sim-bfs", function()
-  before_test(function()
-    import("lv.layout")
-    -- The existing BFS script writes its diagnostic graph at this logical path.
-    os.mkdir(
-      path.join(layout.runtime_root(), layout.directories().runfiles, "tests/kernel-sim/bfs")
-    )
-  end)
-end)
-
 includes("riscv-test/xmake.lua", "barrier/xmake.lua", "stack-slot/xmake.lua", "write-ack/xmake.lua")

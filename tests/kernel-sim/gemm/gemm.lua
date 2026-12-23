@@ -24,8 +24,6 @@ typedef struct {
   int n;
 } kargs_t;
 ]])
--- Make sure different testcases in every execution.
-math.randomseed(os.time())
 
 local alpha = math.random(-100, 100)
 local beta = math.random(-100, 100)

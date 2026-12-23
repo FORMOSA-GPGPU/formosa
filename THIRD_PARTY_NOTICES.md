@@ -62,6 +62,7 @@ redistributing source or binaries.
 | `fw/nanolibc/c` and `fw/nanolibc/cxx` | nanolibc files carrying Google LLC copyright notices. | Apache-2.0, as stated in the file headers. |
 | `fw/tinyprintf` | tinyprintf by Kustaa Nyholm, originally published by Spare Time Labs at `http://www.sparetimelabs.com/tinyprintf/tinyprintf.php`. The `cjlano/tinyprintf` distribution preserves the project with LGPL-2.1-or-later and BSD-new license options. | FORMOSA uses tinyprintf under the BSD-new option; see `fw/tinyprintf/LICENSE.BSD-new`. The source files also retain the original LGPL-2.1-or-later notice from the upstream dual-license source. |
 | `simtix/src/cores/encoding.h` | Auto-generated RISC-V CSR encoding header from `riscv-opcodes`. | BSD-3-Clause with RISC-V International copyright, as stated in the file header. |
+| `tests/kernel-sim/riscv-test/zfinx/test_macros.h` | FP test macros adapted from [riscv-tests at `1eb47d9`](https://github.com/riscv-software-src/riscv-tests/blob/1eb47d946c55f55cab8653c224c2993acc0276bd/isa/macros/scalar/test_macros.h) to keep FP operands in integer registers (Zfinx/Zdinx). | Retain the Regents of the University of California's redistribution conditions and disclaimer in `tests/kernel-sim/riscv-test/zfinx/LICENSE`, along with the file-level attribution. |
 
 ## CPU benchmark tests
 

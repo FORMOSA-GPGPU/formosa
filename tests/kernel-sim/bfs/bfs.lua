@@ -31,8 +31,6 @@ typedef struct {
 } kargs_t;
 ]])
 
-math.randomseed(os.time())
-
 local function generate_csr_graph(no_of_nodes, max_out_edges)
   local adjacency = {}
   local adjacency_set = {}
@@ -99,6 +97,10 @@ local function generate_csr_graph(no_of_nodes, max_out_edges)
 end
 
 local function dump_csr_graph(path, no_of_nodes, graph_nodes, edge_list_size, graph_edges, source)
+  -- The runfiles tree has no directory for the graph until a run makes one.
+  local dir = path:match("^(.*)/")
+  local status = os.execute("mkdir -p '" .. dir:gsub("'", "'\\''") .. "'")
+  assert(status == 0 or status == true, "failed to create graph output directory: " .. dir)
   local f = assert(io.open(path, "w"), "failed to open graph output file: " .. path)
 
   f:write(string.format("%d\n", no_of_nodes))
