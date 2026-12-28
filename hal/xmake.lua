@@ -104,6 +104,9 @@ for _, kind in ipairs(hal_kinds) do
   target(kind == "static" and "formosa-hal" or "formosa-hal-shared", function()
     set_kind(kind)
     set_basename("formosa-hal")
+    -- Xmake links by basename. Search the requested variant's directory before
+    -- lib/, which may still contain libformosa-hal.so from an older build.
+    if #hal_kinds > 1 then set_targetdir("$(builddir)", { libdir = "lib/" .. kind }) end
     add_files("src/hal/hal.cc")
     add_includedirs("include", { public = true })
     add_includedirs("src")
