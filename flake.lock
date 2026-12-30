@@ -103,17 +103,17 @@
     "simtsim-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1797038417,
-        "narHash": "sha256-d+NGlWMK+VUom4YusQyphXHRNuPOkuZJLIM5RP+YWOw=",
+        "lastModified": 1798523486,
+        "narHash": "sha256-oP3OFYuiiA2BXMRCtk9ykbZqNWn7jAtMI5kxMv+x1g8=",
         "ref": "main",
-        "rev": "d8a5c21777675c1cc77a5a42353909f2bd1e0cfb",
+        "rev": "a9cfd2d3896c04b6ee700c83b19640ace6c466eb",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/FORMOSA-GPGPU/simtsim.git"
       },
       "original": {
         "ref": "main",
-        "rev": "d8a5c21777675c1cc77a5a42353909f2bd1e0cfb",
+        "rev": "a9cfd2d3896c04b6ee700c83b19640ace6c466eb",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/FORMOSA-GPGPU/simtsim.git"

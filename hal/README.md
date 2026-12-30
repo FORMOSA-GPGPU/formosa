@@ -31,7 +31,7 @@ uses, read once, the first time HAL reaches the device in a process:
 | --- | --- | --- |
 | `lv` (default) | The lv simulator, over libcomm | `AGENT_SOCKET_PATH` |
 | `pci` (Linux) | The device on a PCI bus, through VFIO | `FORMOSA_PCI_DEVICE` |
-| `simtsim` (x86_64 Linux) | In-process SIMTSim scalar CPU AOT, four lanes per warp | |
+| `simtsim` (x86_64 Linux) | In-process SIMTSim, four lanes per guest warp | CPU AOT by default, or `SIMTSIM_CONFIG=aot,cuda` with a CUDA build |
 
 `ilha/qemu.lua` sets `FORMOSA_REAL=pci` for the commands it runs in its guest,
 so the same PoCL and test binaries run on either side. The guest uses the PoCL
@@ -43,10 +43,12 @@ OpenCL host directly with `FORMOSA_REAL=simtsim ./my-opencl-program`.
 
 On SIMTSim, `fsa_hal_time_ns()` reads the host monotonic clock in
 nanoseconds. HAL wait deadlines and Mesa Vulkan timestamps use this clock,
-so an interval around a dispatch can include CPU AOT translation and host
-scheduling. A kernel reading the guest cycle counter observes simulated
-instruction progress. Use the HAL clock for elapsed time and the guest
-counter to compare work inside a kernel.
+so an interval around a dispatch can include translation, JIT compilation
+and host scheduling. Use the HAL clock for elapsed time.
+
+On CPU AOT, `rdcycle` measures simulated instruction progress and can be
+used to compare work inside a kernel. On CUDA AOT, `rdcycle` reads the GPU
+`globaltimer`, so its deltas measure elapsed time.
 
 ## Native build and tests
 
@@ -93,6 +95,11 @@ cmake --build build-cpu-aot
 ctest --test-dir build-cpu-aot --output-on-failure
 cmake --install build-cpu-aot
 ```
+
+For CUDA, use a SIMTSim checkout with REAL mapped memory support and add
+`-DSIMTSIM_REAL_CUDA=ON` to the CMake command above. Run the linked host with
+`FORMOSA_REAL=simtsim SIMTSIM_CONFIG=aot,cuda` on an NVIDIA GPU. SIMTSim
+defaults to CPU AOT when `SIMTSIM_CONFIG` is unset.
 
 In FORMOSA's `.envrc.local`, set `FORMOSA_SIMTSIM_PREFIX` to that absolute
 install prefix and reload direnv. Configure the local SDK with the `xmake f`

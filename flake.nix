@@ -30,7 +30,7 @@
     };
     simtsim-src = {
       url =
-        "git+https://github.com/FORMOSA-GPGPU/simtsim.git?ref=main&rev=d8a5c21777675c1cc77a5a42353909f2bd1e0cfb&shallow=1";
+        "git+https://github.com/FORMOSA-GPGPU/simtsim.git?ref=main&rev=a9cfd2d3896c04b6ee700c83b19640ace6c466eb&shallow=1";
       flake = false;
     };
   };

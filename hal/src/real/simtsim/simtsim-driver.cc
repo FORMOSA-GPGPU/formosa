@@ -8,7 +8,9 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -24,6 +26,11 @@ constexpr SimtsimRealResources kKernelResources{
     FSA_WGI_BUF_BASE,          FSA_WGI_BUF_SIZE, FSA_STACK_BASE,
     FSA_PER_THREAD_STACK_SIZE, FSA_LMEM_BASE,    FSA_LMEM_SIZE};
 
+#ifdef SIMTSIM_REAL_MAPPED_MEMORY
+constexpr SimtsimRealRegion kRegions[] = {
+    {FSA_ONCHIP_GMEM_BASE, FSA_ONCHIP_GMEM_SIZE},
+    {FSA_GLOBAL_MEM_BASE, FSA_GLOBAL_MEM_SIZE}};
+#else
 int validate_access(void *, uint64_t addr, uint32_t size,
                     SimtsimRealAccess access) {
   // Only the SM data port can access the private local-memory window.
@@ -32,6 +39,7 @@ int validate_access(void *, uint64_t addr, uint32_t size,
          (access != SIMTSIM_REAL_FETCH &&
           in_range(addr, size, FSA_LMEM_BASE, FSA_LMEM_SIZE));
 }
+#endif
 
 struct Mapping {
   uint8_t *host;
@@ -209,6 +217,17 @@ struct Device {
   int init() {
     std::lock_guard lock(mutex);
     if (memory) return -1;
+#ifdef SIMTSIM_REAL_MAPPED_MEMORY
+    engine.reset(simtsim_create_mapped_device(&memory, kBackingSize,
+                                              &kKernelResources, kRegions,
+                                              std::size(kRegions)));
+    if (!engine) return -1;
+    std::memset(memory + FSA_MMIO_BASE, 0, FSA_MMIO_SIZE);
+#else
+    // The pinned CPU-only library cannot honor other configurations.
+    if (auto config = std::getenv("SIMTSIM_CONFIG");
+        config && *config && std::strcmp(config, "aot"))
+      return -1;
     // Materialize pages on first access, keeping absolute guest addresses for
     // instruction fetch, ordinary accesses, AMOs, and host DMA.
     auto backing = mmap(nullptr, kBackingSize, PROT_READ | PROT_WRITE,
@@ -222,6 +241,7 @@ struct Device {
       release_resources();
       return -1;
     }
+#endif
     write(FSA_SYSTEM_INFO_BASE + FSA_SYSTEM_INFO_OFF_ABI_VERSION,
           FSA_SYSTEM_INFO_ABI_VERSION);
     write(FSA_SYSTEM_INFO_BASE + FSA_SYSTEM_INFO_OFF_LENGTH,
@@ -255,7 +275,9 @@ struct Device {
 
   void release_resources() {
     engine.reset();
+#ifndef SIMTSIM_REAL_MAPPED_MEMORY
     munmap(memory, kBackingSize);
+#endif
     memory = nullptr;
   }
 
